@@ -4,24 +4,27 @@
 
 ## 当前状态总览
 
-### 2026-11-25 诗音工作状态小动作 · GIF 原型
+### 2026-11-25 诗音工作状态小动作 · 第 2 轮 GIF 原型
 
-- 从 `master` 的 `a7fe9ac` 开出 `feature/work-motion`。`shion/work_motion.py` 只接收模拟时钟、Claude Code hook 元数据、活跃度和互动开关。工具按会话和调用 ID 配对，缺 ID 的调用按会话内串行处理。Stop 后 5 分钟内接续保留累计工作时长，停工期间暂停计时。互动立即结束当前短动作，松开后按当时的工具状态恢复持续动作。
-- `tools/work_motion_preview.py` 走 README 英雄图使用的 V3 动画器、仿射/网格渲染和卡片。沿用工作姿势的笔记本和脸颊换边，保留呼吸，用头和发丝表现打字。手臂微动需要单独的手臂部件。哈欠沿用现有 yawn 部件和上抻动作，半睁眼沿用现有 tired 表情。
-- 产物都在独立 worktree 的 `build/work-motion/`（Git 忽略），480 × 360，按 30 fps 取帧。片段为 `typing.gif`、`tilt.gif`、`thinking.gif`、`success.gif`、`failure.gif`、`tired.gif`、`session.gif`，左半屏右鼓脸颊版本为 `screen-left/typing.gif`。脚本可加片段名（左半屏用 `typing-left`）和 `--seed`，默认种子为 42。
-- 打字片段在 6 秒工具链后保留 3 秒等待及 0.5 秒缓出。思考片段完整演示 25 秒工具和成功反应，失败片段演示冷却内第二次失败。疲劳片段从 29:58.5 起播，再快进到半睁眼。60 秒会话预热了前 29:38 的工作时长，演示用 40 秒的哈欠间隔，短动作间隔沿用默认值。字幕固定在人物下方。
-- 假时钟和固定种子专项测试 17 项通过。与 V3 状态姿态和 README 媒体测试合跑，共 47 项通过。另用 200 个种子验证 60 秒会话的动作覆盖及末尾 Stop。
-- 验收看这八个 GIF，重点看打字节奏与缓出、左右歪头回正时的眨眼、担心眉和波浪嘴、思考气泡以及换边。待用户确认原型观感。运行逻辑接入留到后续。
+- 在 `feature/work-motion` 的 `f5d9731` 上迭代离屏原型。`shion/work_motion.py` 仍只接收模拟时钟、Claude Code hook 元数据、活跃度和互动开关。工具按会话和调用 ID 配对，缺 ID 的调用按会话内串行处理。Stop 后 5 分钟内接续保留累计工作时长，停工期间暂停计时。
+- 打字轻颠改为专注时低头，余韵结束后回正，发丝和呆毛只在过渡中摆动。两侧脸颊分别试了眼部件下移 2 和 3 原图像素，保留 2 像素，抽帧检查眼白、轮廓与刘海贴合。预览沿用静态 working 姿势，成功反应保留点头。手臂微动需要单独的手臂部件。
+- 键盘粒子发射点按 `arms_hold` 上的两处手指位置定位。换边后交换发射点并反向外飘。工具都结束时，只允许已经开始的一阵继续发射。安静档只显示专注姿态和呼吸。成功、失败和哈欠时清掉可见粒子并暂停发射，动作结束后按当时的工具状态继续。
+- 思考用 pout 嘴和逐个出现的点。冷却内再次失败只覆盖 wavy 嘴，持续 1.5 秒。哈欠和半睁眼沿用现有资产。互动立即结束短动作和专注叠加，松开后按当时的工具状态恢复持续动作。
+- 产物在独立 worktree 的 `build/work-motion/`，480 × 360，30 fps 取帧。两侧打字预览改名为 `focus.gif` 和 `screen-left/focus.gif`。6 秒工具链之后保留 3 秒余韵、0.5 秒回正和 1 秒静止。重出了 `thinking.gif`、`failure.gif`、`success.gif` 和 `session.gif`，沿用第 1 轮的 `tilt.gif` 和 `tired.gif`。
+- 60 秒会话预热了前 29:38 的工作时长，演示用 40 秒的哈欠间隔。字幕位于人物下方。会话 GIF 每帧单独计算 256 色调色板并关闭抖色，超过 5 MB 时，用本机 FFmpeg 从渲染的 RGB 帧另出 `session.mp4`。 本次 GIF 54.74 MB，1,800 帧都有独立调色板，MP4 1.84 MB，两份均为 60 秒。脚本可加片段名（左半屏用 `focus-left`）和 `--seed`，默认种子为 42。产物由 Git 忽略。
+- 假时钟和固定种子的调度专项 24 项，与 V3 状态姿态和 README 媒体测试合跑共 54 项通过。另用 50 个种子核对了模拟会话的动作覆盖。
+- 验收看低头与回正、键盘粒子的分阵节奏和换边、再次失败的波浪嘴、思考气泡，以及 60 秒会话的轮廓与字幕。运行逻辑接入留到后续。
 
 所有动作参数都在 `shion/work_motion.py` 顶部。时间为秒，位移为原图像素，角度为度。
 
 | 动作 | 参数 |
 | --- | --- |
-| A 打字 | `TYPING_GRACE` 3，`TYPING_ATTACK` 0.16，`TYPING_RELEASE` 0.5，`TYPING_HZ` 2.2 Hz，`TYPING_DEPTH` 6～10，`TYPING_JITTER_HZ` 0.43 / 0.73 Hz，`TYPING_PHASE_JITTER` 0.48 / 0.23 弧度，`TYPING_HAIR` 0.9，`TYPING_AHOGE` 2.8，`TYPING_HAIR_LAG` 0.75 弧度 |
+| A 专注 | `FOCUS_GRACE` 3，`FOCUS_ENTER` 0.4，`FOCUS_EXIT` 0.5，`FOCUS_ANGLE` 2.5，`FOCUS_DROP` 3.5，`FOCUS_EYE_DROP` 2，`FOCUS_HAIR` 1.1，`FOCUS_AHOGE` 3 |
+| A 键盘粒子 | `SPARK_COUNT` 3～6，`SPARK_STEP` 0.08～0.25，`SPARK_GAP` 0.5～1.5，`SPARK_SIZE` 2～4，`SPARK_RISE` 6～12，`SPARK_OUT` 6～12，`SPARK_LIFETIME` 0.3，`SPARK_COLORS` #E3DCD5 / #FFFDF5 / #F6A65E，`SPARK_GLOW` 0.33，`SPARK_GLOW_RADIUS` 3，`SPARK_HAND_OFFSETS` (181, 162) / (402, 202)，相对抱电脑裁片的 rig 原点 |
 | B 歪头 | `TILT_WAIT` 3～6，`TILT_ANGLE` 4～6，`TILT_IN` 0.4，`TILT_HOLD` 1.2，`TILT_OUT` 0.6，`TILT_BLINK_AT` 0.29，`TILT_BLINK_LENGTH` 0.18，`BLINK_CLOSED` 0.06 |
-| C 思考 | `THINK_AFTER` 20，`THINK_ANGLE` 2，`THINK_PERIOD` 3，`THINK_DOT_STEP` 0.4，`THINK_DOT_COUNT` 3 |
+| C 思考 | `THINK_AFTER` 20，`THINK_DOT_STEP` 0.4，`THINK_DOT_COUNT` 3 |
 | D 成功 | `SUCCESS_LONG` 5，`SUCCESS_CHANCE` 0.25，`SUCCESS_COOLDOWN` 30，`SUCCESS_LENGTH` 0.6，`SUCCESS_NOD` 8，`SUCCESS_AHOGE` 4，`SUCCESS_AHOGE_CYCLES` 2 |
-| E 失败 | `FAILURE_COOLDOWN` 60，`FAILURE_IN` 0.15，`FAILURE_HOLD` 0.8，`FAILURE_OUT` 0.35，`FAILURE_ANGLE` −3，`FAILURE_LIFT` −4，`WORRIED_LENGTH` 1.5 |
+| E 失败 | `FAILURE_COOLDOWN` 60，`FAILURE_IN` 0.15，`FAILURE_HOLD` 0.8，`FAILURE_OUT` 0.35，`FAILURE_ANGLE` −3，`FAILURE_LIFT` −4，`REPEAT_FAILURE_LENGTH` 1.5 |
 | F 疲劳 | `YAWN_AFTER` 1800，`STOP_GRACE` 300，`YAWN_GAP` 240～360，`YAWN_RISE` 0.7，`YAWN_HOLD` 1.0，`YAWN_FALL` 0.8，`YAWN_LIFT` −8，`YAWN_STRETCH` 0.015，`HALF_EYE_FRACTION` 0.40～0.45，`HALF_EYE_LENGTH` 2 |
 | 短动作 | `SHORT_GAP` 8～15，失败可立即覆盖当前短动作 |
 

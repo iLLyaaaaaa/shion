@@ -12,11 +12,13 @@ from itertools import groupby
 import math
 import os
 from pathlib import Path
+from shutil import which
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -25,14 +27,13 @@ if str(ROOT) not in sys.path:
 from shion.v3_display import NECK_TO_HIP, arms_for, state_pose, texture_scale
 from shion.v3_layers import affine_ok, render_affine
 from shion.v3_prewarm import quantize_eye
-from shion.work_motion import (
-    Face, Motion, THINK_DOT_COUNT, TILT_IN, TILT_HOLD,
-    TYPING_GRACE, TYPING_RELEASE, WorkMotion, YAWN_AFTER,
-)
+from shion.work_motion import (FOCUS_EXIT, FOCUS_GRACE, SPARK_GLOW, SPARK_GLOW_RADIUS, SPARK_HAND_OFFSETS,
+                               THINK_DOT_COUNT, TILT_HOLD, TILT_IN, Face, Motion, WorkMotion, YAWN_AFTER)
 from tools.make_media import HERO_SIZE, SCALE, card, downsample, media_application, pil_image
 from tools.v3_s0_faces import MOUTH_K
 from v3proto.animation import Animator, Settings
 from v3proto.face import brows_image
+from v3proto.motion import transform_point
 from v3proto.render import Renderer
 
 FPS = 30
@@ -45,7 +46,10 @@ FOOTER_Y = 319 * SCALE
 WARMUP_END = -12.0
 SESSION_YAWN_GAP = (40.0, 40.0)  # 让半睁眼也装进 60 秒，真实默认间隔仍为 4～6 分钟
 PRE, POST, FAIL, STOP = "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"
-CLIPS = ("typing", "tilt", "thinking", "success", "failure", "tired", "session", "typing-left")
+CLIPS = ("focus", "tilt", "thinking", "success", "failure", "tired", "session", "focus-left")
+FOCUS_TOOL_END = 6.0
+FOCUS_REST_AT = FOCUS_TOOL_END + FOCUS_GRACE + FOCUS_EXIT
+FOCUS_REST_LENGTH = 1.0
 
 
 @dataclass(frozen=True)
@@ -78,10 +82,10 @@ def tool_chain(start: float, *, end: float = 6.0) -> tuple[Hook, ...]:
 
 
 def frames_for(times: Iterable[float], events: tuple[Hook, ...], seed: int, *,
-               quiet: bool = False, session: bool = False):
+               session: bool = False):
     clock = PreviewClock(min(0.0, events[0].at))
     options = {"yawn_gap": SESSION_YAWN_GAP} if session else {}
-    motion = WorkMotion(clock, seed=seed, activity="quiet" if quiet else "normal", **options)
+    motion = WorkMotion(clock, seed=seed, **options)
     label = ""
     pending = iter(events)
     event = next(pending, None)
@@ -122,9 +126,11 @@ def tilts(seed: int) -> list[tuple[Motion, str]]:
 
 def simulation(name: str, seed: int) -> list[tuple[Motion, str]]:
     match name:
-        case "typing" | "typing-left":
-            return list(frames_for(frame_times(6.1 + TYPING_GRACE + TYPING_RELEASE),
-                                   tool_chain(0.0), seed, quiet=True))
+        case "focus" | "focus-left":
+            # 预热成功触发冷却，让此片段专门演示专注和键盘特效。
+            events = (*tool(-18.0, WARMUP_END, "Bash", "warmup"),
+                      *tool_chain(0.0, end=FOCUS_TOOL_END))
+            return list(frames_for(frame_times(FOCUS_REST_AT + FOCUS_REST_LENGTH), events, seed))
         case "tilt":
             return tilts(seed)
         case "thinking":
@@ -171,11 +177,13 @@ def feature(rig, name: str, scale: float) -> Image.Image:
     return image.resize((round(image.width * scale), round(image.height * scale)), Image.Resampling.LANCZOS)
 
 
-def face_alias(rig, face: Face) -> str:
-    """用原表情的眼睛与底板，只在内存替换眉、嘴两组部件。"""
-    if face.brows is None and face.mouth is None:
+def face_alias(rig, face: Face, eye_drop: int) -> str:
+    """在内存替换嘴、调整眼部件位置，继续使用 V3 底板和刘海遮罩。"""
+    if face.base not in ("neutral", "tired"):
+        eye_drop = 0
+    if face.mouth is None and not eye_drop:
         return face.base
-    alias = f"preview_{face.base}_{face.brows}_{face.mouth}"
+    alias = f"preview_{face.base}_{face.mouth}_{eye_drop}"
     if alias in rig.faces:
         return alias
 
@@ -190,12 +198,7 @@ def face_alias(rig, face: Face) -> str:
         x0, y0, x1, y1 = region_box(regions["mouth"])
         combined.alpha_composite(*centered(feature(rig, f"mouth_{face.mouth}", MOUTH_K),
                                             (x0 + x1) / 2, (y0 + y1) / 2))
-    if face.brows:
-        for side, region in zip(("l", "r"), regions["brows"]):
-            x0, y0, x1, y1 = region_box(region)
-            combined.alpha_composite(*centered(feature(rig, f"brow_{face.brows}_{side}", MOUTH_K),
-                                                (x0 + x1) / 2, (y0 + y1) / 2))
-    elif face.mouth is not None:
+    if face.mouth is not None:
         brows = brows_image(rig, face.base)
         if brows:
             combined.alpha_composite(*brows)
@@ -209,6 +212,9 @@ def face_alias(rig, face: Face) -> str:
             part.update(x=bounds[0], y=bounds[1], size=list(image.size))
         else:
             image = rig.images[original]
+            part["y"] += eye_drop
+            bx, by = part["blink_pivot"]
+            part["blink_pivot"] = [bx, by + eye_drop]
         rig.parts[key] = part
         rig.images[key] = image
         rig.order.append(key)
@@ -228,15 +234,15 @@ def draw_thinking(view: Image.Image, dots: int) -> None:
 
 
 ACTION_LABELS = {
-    "tilt": "歪头", "success": "成功点头", "failure": "失败受惊", "worried": "担心眉",
+    "tilt": "歪头", "success": "成功点头", "failure": "失败受惊", "repeat_failure": "波浪嘴",
     "yawn": "哈欠", "half_eye": "半睁眼",
 }
 
 
 def draw_caption(frame: Image.Image, font, index: int, event: str, motion: Motion) -> None:
     labels = []
-    if motion.typing:
-        labels.append("打字")
+    if motion.focus:
+        labels.append("专注")
     if motion.thinking:
         labels.append("思考")
     if motion.short:
@@ -251,7 +257,7 @@ def draw_caption(frame: Image.Image, font, index: int, event: str, motion: Motio
 
 
 class Preview:
-    def __init__(self, side: str, seed: int, *, quiet: bool, caption: bool):
+    def __init__(self, side: str, seed: int, *, still_tail: bool = False, caption: bool = False):
         from shion.v3_window import load_rig
 
         self.rig = load_rig(side)
@@ -259,17 +265,23 @@ class Preview:
         scale = texture_scale(FIGURE_HEIGHT, SCALE, bottom - top)
         self.renderer = Renderer(self.rig, scale)
         self.settings = Settings(expression="neutral", pinch=False, sway=False,
-                                 blink=not quiet, arms=arms_for("working"))
+                                 blink=not still_tail, arms=arms_for("working"))
         self.animator = Animator(self.settings, seed=seed)
         self.working = state_pose("working")
+        self.still_tail = still_tail
+        self.rest_frame = None
+        self.spark_side = -1 if side == "right" else 1
         self.font = None
         if caption:
             fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
             self.font = ImageFont.truetype(str(fonts / "msyh.ttc"), 12 * SCALE)
 
     def frame(self, index: int, motion: Motion, event: str) -> Image.Image:
+        if self.rest_frame is not None:
+            return self.rest_frame
         pose = self.working.apply(self.animator.advance(1 / FPS if index else 0.0))
-        settings = replace(self.settings, expression=face_alias(self.rig, motion.face))
+        eye_drop = int(motion.eye_drop + 0.5)
+        settings = replace(self.settings, expression=face_alias(self.rig, motion.face, eye_drop))
         hair = {name: motion.hair for name in ("bangs", "side_hair_l", "side_hair_r")}
         hair["ahoge"] = motion.ahoge
         pose = replace(pose,
@@ -292,12 +304,44 @@ class Preview:
             raise ValueError("人物进入字幕区域")
         view = Image.new("RGBA", VIEWPORT)
         view.alpha_composite(image.crop((x0, y0, x1, y1)), (x, y))
+        if motion.sparks:
+            self.draw_sparks(view, motion, pose)
         if motion.dots:
             draw_thinking(view, motion.dots)
         frame = card(view, HERO_SIZE, crop=False)
         if self.font:
             draw_caption(frame, self.font, index, event, motion)
-        return downsample(frame, HERO_SIZE)
+        frame = downsample(frame, HERO_SIZE)
+        if self.still_tail and index / FPS >= FOCUS_REST_AT:
+            self.rest_frame = frame
+        return frame
+
+    def draw_sparks(self, view: Image.Image, motion: Motion, pose) -> None:
+        scale = self.renderer.scale
+        foot_x, foot_y = self.rig.v3_foot
+        hold_part = self.rig.parts["arms_hold"]
+        hold = self.renderer.matrices(pose)["arms_hold"]
+        for spark in motion.sparks:
+            side = spark.side * self.spark_side
+            offset_x, offset_y = SPARK_HAND_OFFSETS[side > 0]
+            x, y = transform_point(hold, (hold_part["x"] + offset_x, hold_part["y"] + offset_y))
+            px = FOOT[0] + round((x - foot_x + side * spark.dx) * scale)
+            py = FOOT[1] + round((y - foot_y + spark.dy) * scale)
+            # 2～4 原图像素在卡片上不到 1 像素，先画到更密的网格再降采样。
+            supersample = 4
+            size = max(1, round(spark.size * scale * supersample))
+            radius = round(SPARK_GLOW_RADIUS * scale * supersample)
+            half = math.ceil((size / 2 + radius) / supersample)
+            stamp = 2 * half + 1
+            glow = Image.new("RGBA", (stamp * supersample, stamp * supersample))
+            draw = ImageDraw.Draw(glow)
+            rgb = ImageColor.getrgb(spark.color)
+            left = (glow.width - size) // 2
+            right = left + size - 1
+            draw.ellipse((left - radius, left - radius, right + radius, right + radius),
+                         fill=(*rgb, round(255 * SPARK_GLOW * spark.opacity)))
+            draw.rectangle((left, left, right, right), fill=(*rgb, round(255 * spark.opacity)))
+            view.alpha_composite(glow.resize((stamp, stamp), Image.Resampling.LANCZOS), (px - half, py - half))
 
 
 def indexed_frames(frames: list[Image.Image], palette: Image.Image, tolerance: int) -> list[Image.Image]:
@@ -322,18 +366,20 @@ def indexed_frames(frames: list[Image.Image], palette: Image.Image, tolerance: i
     return indexed
 
 
+def gif_delays(count: int) -> list[int]:
+    return [(round((i + 1) * 100 / FPS) - round(i * 100 / FPS)) * 10 for i in range(count)]
+
+
 def write_gif(path: Path, frames: list[Image.Image]) -> int:
-    """共用调色板，使用 30/40 毫秒帧间隔保持 30 fps 的总时长。"""
+    """短片共用调色板，使用 30/40 毫秒帧间隔保持 30 fps 的总时长。"""
     width, height = HERO_SIZE
     samples = frames[::7]
     atlas = Image.new("RGB", (width, height * len(samples)))
     for index, frame in enumerate(samples):
         atlas.paste(frame, (0, index * height))
-    delays = [(round((i + 1) * 100 / FPS) - round(i * 100 / FPS)) * 10 for i in range(len(frames))]
+    delays = gif_delays(len(frames))
     path.parent.mkdir(parents=True, exist_ok=True)
     settings = ((128, 0), (112, 14), (96, 28), (80, 42), (64, 56), (48, 66))
-    if len(frames) >= 45 * FPS:
-        settings = ((96, 33), (96, 37), *settings[3:])
     with TemporaryDirectory(dir=path.parent) as directory:
         candidate = Path(directory) / path.name
         for colors, tolerance in settings:
@@ -348,6 +394,40 @@ def write_gif(path: Path, frames: list[Image.Image]) -> int:
     return size
 
 
+def write_session_gif(path: Path, frames: list[Image.Image]) -> int:
+    """会话每帧重算 256 色调色板，保留颜色差异，关闭抖色。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as directory:
+        candidate = Path(directory) / path.name
+        indexed = [frame.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+                   for frame in frames]
+        indexed[0].save(candidate, save_all=True, append_images=indexed[1:],
+                        duration=gif_delays(len(frames)), loop=0, disposal=1,
+                        optimize=False, include_color_table=True)
+        return candidate.replace(path).stat().st_size
+
+
+def write_session_mp4(path: Path, frames: list[Image.Image]) -> int:
+    """超过 GIF 大小目标时，用本机已有的 FFmpeg 从原始 RGB 帧另外输出视频。"""
+    ffmpeg = which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError(f"{path.name} 需要 PATH 上的 FFmpeg")
+    width, height = HERO_SIZE
+    with TemporaryDirectory(dir=path.parent) as directory:
+        candidate = Path(directory) / path.name
+        command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "rawvideo",
+                   "-pixel_format", "rgb24", "-video_size", f"{width}x{height}",
+                   "-framerate", str(FPS), "-i", "pipe:0", "-c:v", "libx264",
+                   "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(candidate)]
+        with subprocess.Popen(command, stdin=subprocess.PIPE) as proc:
+            for frame in frames:
+                proc.stdin.write(frame.tobytes())
+            proc.stdin.close()
+            if proc.wait():
+                raise RuntimeError("FFmpeg 无法写入会话预览")
+        return candidate.replace(path).stat().st_size
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("clip", nargs="?", choices=CLIPS, help="只渲染指定片段，默认渲染全部")
@@ -358,12 +438,16 @@ def main(argv: list[str] | None = None) -> int:
     for name in (args.clip,) if args.clip else CLIPS:
         motions = simulation(name, args.seed)
         print(f"正在渲染 {name} ({len(motions)} 帧)", flush=True)
-        preview = Preview("right" if name == "typing-left" else "left", args.seed,
-                          quiet=name.startswith("typing"), caption=name == "session")
+        preview = Preview("right" if name == "focus-left" else "left", args.seed,
+                          still_tail=name.startswith("focus"), caption=name == "session")
         frames = [preview.frame(i, motion, event) for i, (motion, event) in enumerate(motions)]
-        path = OUTPUT / ("screen-left/typing.gif" if name == "typing-left" else f"{name}.gif")
-        size = write_gif(path, frames)
+        path = OUTPUT / ("screen-left/focus.gif" if name == "focus-left" else f"{name}.gif")
+        size = write_session_gif(path, frames) if name == "session" else write_gif(path, frames)
         print(f"{path.relative_to(ROOT)}  {size:,} bytes", flush=True)
+        if name == "session" and size > GIF_LIMIT:
+            video = path.with_suffix(".mp4")
+            video_size = write_session_mp4(video, frames)
+            print(f"{video.relative_to(ROOT)}  {video_size:,} bytes", flush=True)
         del frames, preview
     app.processEvents()
     return 0

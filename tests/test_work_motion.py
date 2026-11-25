@@ -1,11 +1,15 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import math
+import random
 
 import pytest
 
 from shion.work_motion import (
-    FAILURE_COOLDOWN, HALF_EYE_LENGTH, SHORT_GAP, STOP_GRACE,
+    FAILURE_COOLDOWN, FOCUS_ANGLE, FOCUS_DROP, FOCUS_ENTER, FOCUS_EXIT, FOCUS_GRACE,
+    HALF_EYE_LENGTH, REPEAT_FAILURE_LENGTH, SHORT_GAP, SPARK_COUNT, SPARK_GAP,
+    SPARK_LIFETIME, SPARK_STEP, STOP_GRACE,
     SUCCESS_COOLDOWN, THINK_AFTER, THINK_DOT_STEP, TILT_BLINK_AT, TILT_BLINK_LENGTH,
-    TILT_HOLD, TILT_IN, TILT_OUT, TYPING_GRACE, TYPING_RELEASE, YAWN_AFTER, YAWN_GAP,
+    TILT_HOLD, TILT_IN, TILT_OUT, YAWN_AFTER, YAWN_GAP,
     Face, Motion, WorkMotion,
 )
 
@@ -36,20 +40,42 @@ def sample(motion, when):
     return scheduler.sample()
 
 
-def test_typing_follows_active_tool_recent_events_and_fade(motion):
+def test_focus_enters_holds_and_returns_without_periodic_nods(motion):
     event(motion, 0, "PreToolUse")
-    assert sample(motion, 10).typing
-    event(motion, 10, "PostToolUse")
-    assert sample(motion, 10 + TYPING_GRACE).typing
-    assert sample(motion, 10 + TYPING_GRACE + TYPING_RELEASE / 2).typing
-    assert sample(motion, 10 + TYPING_GRACE + TYPING_RELEASE) == Motion()
+    first = sample(motion, 0.0)
+    assert first.focus and first.head_roll == first.head_y == 0
+    midway = sample(motion, FOCUS_ENTER / 2)
+    assert midway.head_roll == pytest.approx(FOCUS_ANGLE / 2)
+    assert midway.head_y == pytest.approx(FOCUS_DROP / 2)
+    assert midway.ahoge > 0 and midway.hair > 0
+    for t in (FOCUS_ENTER, 0.9, 2.7, 8.1, 15.4, 20.2, 23):
+        state = sample(motion, t)
+        assert state.focus
+        assert state.head_roll == FOCUS_ANGLE and state.head_y == FOCUS_DROP
+        assert state.hair == state.ahoge == 0
+    event(motion, 23, "PostToolUse")
+    assert sample(motion, 23 + FOCUS_GRACE).head_roll == FOCUS_ANGLE
+    halfway_back = sample(motion, 23 + FOCUS_GRACE + FOCUS_EXIT / 2)
+    assert halfway_back.head_roll == pytest.approx(FOCUS_ANGLE / 2)
+    assert halfway_back.hair < 0 and halfway_back.ahoge < 0
+    assert sample(motion, 23 + FOCUS_GRACE + FOCUS_EXIT) == Motion()
+
+
+def test_focus_resumes_from_current_pose_when_tool_starts_during_return(motion):
+    event(motion, 0, "PreToolUse")
+    event(motion, 1, "PostToolUse")
+    at = 1 + FOCUS_GRACE + FOCUS_EXIT / 2
+    original = sample(motion, at)
+    event(motion, at, "PreToolUse", "b")
+    assert sample(motion, at).head_roll == original.head_roll
+    assert sample(motion, at + FOCUS_ENTER).head_roll == pytest.approx(FOCUS_ANGLE)
 
 
 def test_success_long_short_chance_and_30_second_cooldown(motion):
     event(motion, 0, "PreToolUse")
     event(motion, 5.1, "PostToolUse")
     reaction = sample(motion, 5.4)
-    assert reaction.typing and reaction.short == "success"
+    assert reaction.focus and reaction.short == "success"
     assert reaction.face == Face(base="happy", mouth="smile")
     assert sample(motion, 6).short is None
 
@@ -74,17 +100,16 @@ def test_success_long_short_chance_and_30_second_cooldown(motion):
     assert 15 <= hits <= 49
 
 
-def test_failure_cooldown_replaces_startle_with_brows_only(motion):
+def test_failure_cooldown_replaces_startle_with_wavy_mouth_only(motion):
     event(motion, 0, "PreToolUse")
     event(motion, 1, "PostToolUseFailure")
     assert sample(motion, 1.2).face == Face(base="surprised", mouth="wavy")
     event(motion, 3, "PreToolUse")
+    prior = sample(motion, 4)
     event(motion, 4, "PostToolUseFailure")
-    worried = sample(motion, 4.2)
-    assert worried.typing and worried.short == "worried"
-    assert worried.face == Face(brows="worried")
-    assert worried.head_roll == 0
-    assert sample(motion, 5.5).short is None
+    repeat = sample(motion, 4.2)
+    assert repeat == replace(prior, short="repeat_failure", face=Face(mouth="wavy"), sparks=())
+    assert sample(motion, 4 + REPEAT_FAILURE_LENGTH).short is None
     event(motion, 60, "PreToolUse")
     event(motion, 1 + FAILURE_COOLDOWN, "PostToolUseFailure")
     assert sample(motion, 1 + FAILURE_COOLDOWN).short == "failure"
@@ -123,12 +148,12 @@ def test_success_beats_due_yawn_and_yawn_beats_tilt(motion):
     assert sample(motion, YAWN_AFTER + 17).short == "yawn"
 
 
-def test_quiet_only_emits_typing(motion):
+def test_quiet_only_keeps_focus(motion):
     _, scheduler = motion
     scheduler.set_activity("quiet")
     event(motion, 0, "PreToolUse")
     running = sample(motion, YAWN_AFTER + 1)
-    assert running.typing
+    assert running.focus and not running.sparks
     assert running.face == Face() and not running.thinking and not running.dots
     event(motion, YAWN_AFTER + 1, "PostToolUseFailure")
     assert sample(motion, YAWN_AFTER + 1).short is None
@@ -148,7 +173,7 @@ def test_interaction_immediately_hides_all_motion_and_resumes_if_applicable(moti
     assert sample(motion, 22) == Motion()
     scheduler.set_interacting(False)
     resumed = sample(motion, 22.3)
-    assert resumed.typing and resumed.thinking and resumed.short is None
+    assert resumed.focus and resumed.thinking and resumed.short is None
     scheduler.set_interacting(True)
     event(motion, 24, "PostToolUse")
     assert sample(motion, 24) == Motion()
@@ -164,8 +189,8 @@ def test_thinking_tracks_same_tool_and_hands_off_on_outcome(motion, outcome, sho
     event(motion, 19, "PreToolUse", "b")
     assert not sample(motion, THINK_AFTER).thinking
     first = sample(motion, THINK_AFTER + 0.01)
-    assert first.typing and first.thinking and first.dots == 1
-    assert first.face == Face(brows="worried", mouth="pout")
+    assert first.focus and first.thinking and first.dots == 1
+    assert first.face == Face(mouth="pout")
     assert sample(motion, THINK_AFTER + THINK_DOT_STEP + 0.01).dots == 2
     assert sample(motion, THINK_AFTER + THINK_DOT_STEP * 2 + 0.01).dots == 3
     assert sample(motion, THINK_AFTER + THINK_DOT_STEP * 3 + 0.01).dots == 1
@@ -218,21 +243,92 @@ def test_provider_duplicates_parallel_sessions_and_stop(motion):
     assert sample(motion, 21).thinking
     event(motion, 22, "Stop", session="one")
     assert not sample(motion, 22).thinking
-    assert sample(motion, 22).typing
+    assert sample(motion, 22).focus
     event(motion, 22, "PostToolUseFailure", session="one")
     assert sample(motion, 22).short is None
     event(motion, 23, "Stop", session="two")
-    assert not sample(motion, 23 + TYPING_RELEASE).typing
+    assert not sample(motion, 23 + FOCUS_EXIT).focus
     assert scheduler.worked_seconds == 23
     clock.now -= 1
     with pytest.raises(ValueError, match="单调"):
         scheduler.sample()
 
 
-def test_stop_during_long_tool_releases_typing(motion):
+def test_stop_during_long_tool_releases_focus(motion):
     event(motion, 0, "PreToolUse")
     assert sample(motion, 60).thinking
     event(motion, 60, "Stop")
     assert not sample(motion, 60).thinking
-    assert sample(motion, 60 + TYPING_RELEASE / 2).typing
-    assert sample(motion, 60 + TYPING_RELEASE) == Motion()
+    assert sample(motion, 60 + FOCUS_EXIT / 2).focus
+    assert sample(motion, 60 + FOCUS_EXIT) == Motion()
+
+
+def spark_births(motion, start, end, *, steps=120):
+    observed = set()
+    for i in range(round((end - start) * steps) + 1):
+        now = start + i / steps
+        for spark in sample(motion, now).sparks:
+            born = now - SPARK_LIFETIME * (1 - math.sqrt(spark.opacity))
+            observed.add(round(born, 6))
+    return sorted(observed)
+
+
+def test_spark_bursts_have_randomized_cadence_and_need_a_running_tool(motion):
+    assert not spark_births(motion, 0, 2)
+    event(motion, 2, "PreToolUse")
+    births = spark_births(motion, 2, 10)
+    gaps = [b - a for a, b in zip(births, births[1:])]
+    bursts = [1]
+    for gap in gaps:
+        if gap >= SPARK_GAP[0] - 1e-6:
+            assert gap <= SPARK_GAP[1] + 1e-6
+            bursts.append(1)
+        else:
+            assert SPARK_STEP[0] - 1e-6 <= gap <= SPARK_STEP[1] + 1e-6
+            bursts[-1] += 1
+    assert len(bursts) >= 3
+    assert all(SPARK_COUNT[0] <= count <= SPARK_COUNT[1] for count in bursts[:-1])
+
+
+def test_focus_grace_finishes_only_the_already_started_spark_burst(motion):
+    event(motion, 0, "PreToolUse")
+    assert spark_births(motion, 0, 0.05) == [0.0]
+    # Stop the last running tool before the second particle of the first burst.
+    event(motion, 0.05, "PostToolUse")
+    rest = spark_births(motion, 0.05, FOCUS_GRACE + FOCUS_EXIT)
+    assert len(rest) == random.Random(13).randint(*SPARK_COUNT)
+    assert rest[-1] < 1.5
+    assert not sample(motion, FOCUS_GRACE + FOCUS_EXIT).sparks
+
+
+def test_stop_in_spark_gap_does_not_begin_a_grace_burst():
+    reference_clock = Clock()
+    reference = reference_clock, WorkMotion(reference_clock, seed=13)
+    event(reference, 0, "PreToolUse")
+    births = spark_births(reference, 0, 4)
+    last = next(a for a, b in zip(births, births[1:]) if b - a >= SPARK_GAP[0])
+    at = last + 0.1
+
+    clock = Clock()
+    motion = clock, WorkMotion(clock, seed=13)
+    event(motion, 0, "PreToolUse")
+    event(motion, at, "PostToolUse")
+    assert spark_births(motion, at, at + FOCUS_GRACE) == [b for b in births if at - SPARK_LIFETIME < b <= last]
+
+
+@pytest.mark.parametrize("short", ["success", "failure", "yawn"])
+def test_sparks_pause_during_short_actions_and_resume(short):
+    clock = Clock()
+    motion = clock, WorkMotion(clock, seed=13)
+    event(motion, 0, "PreToolUse")
+    assert sample(motion, 0).sparks
+    if short == "yawn":
+        at = YAWN_AFTER
+    else:
+        event(motion, 1, "PreToolUse", "continuing")
+        at = 6
+        event(motion, at, "PostToolUse" if short == "success" else "PostToolUseFailure")
+    start = sample(motion, at)
+    assert start.short == short and not start.sparks
+    assert not sample(motion, at + 0.3).sparks
+    assert spark_births(motion, at + 2.6, at + 5)
