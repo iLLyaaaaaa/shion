@@ -4,6 +4,19 @@
 
 ## 当前状态总览
 
+### 2026-11-25 诗音工作状态小动作 · 第 3 轮幅度验收
+
+- 基于 `af11fac` 调整离屏专注和键盘火花。专注绕 neck 向电脑倾斜 5.5°、下移 11 原图像素，眼部仍下移 2 像素。入场、保持、回正时序沿用第 2 轮。
+- 键盘火花每阵 3～5 颗，填色边长 10～16 原图像素，向上和向外的合计位移 25～40 原图像素，寿命 0.45 秒。填色加深，外沿加 1 成片像素的深色描边。发射间隔、两侧手指锚点和停发条件沿用第 2 轮。
+- 产物在独立 worktree 的 `build/work-motion/`。重出 `focus.gif`、`screen-left/focus.gif` 和 `session.mp4`（60 秒，480 × 360，30 fps）。用 `tools/work_motion_preview.py session-mp4 --seed 42` 可单独生成会话视频，保留上一轮的会话 GIF。
+- 原尺寸抽帧确认两侧的低头和火花能辨认。`focus-sparks-3x.png` 取最终 GIF 在 2.40、2.53 和 2.73 秒的手部帧，3 倍放大并用角标跟踪同一颗火花。`focus-head-compare.png` 对比 0.00 和 0.60 秒的头部。专项和相关回归合计 55 项通过。
+
+| 本轮参数 | 值 |
+| --- | --- |
+| 专注 | `FOCUS_ANGLE` 5.5°，`FOCUS_DROP` 11，`FOCUS_EYE_DROP` 2 |
+| 键盘火花 | `SPARK_COUNT` 3～5，`SPARK_SIZE` 10～16，`SPARK_TRAVEL` 25～40，`SPARK_DIRECTION` 向外水平线上方 27～63°，`SPARK_LIFETIME` 0.45 秒 |
+| 填色与描边 | `SPARK_COLORS` #A79588 / #E6CEA6 / #DF8847，`SPARK_OUTLINE` #5B4037，`SPARK_OUTLINE_PX` 1 成片像素 |
+
 ### 2026-11-25 诗音工作状态小动作 · 第 2 轮 GIF 原型
 
 - 在 `feature/work-motion` 的 `f5d9731` 上迭代离屏原型。`shion/work_motion.py` 仍只接收模拟时钟、Claude Code hook 元数据、活跃度和互动开关。工具按会话和调用 ID 配对，缺 ID 的调用按会话内串行处理。Stop 后 5 分钟内接续保留累计工作时长，停工期间暂停计时。

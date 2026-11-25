@@ -10,16 +10,18 @@ import random
 # 所有时间以秒计，位移以原图像素计，角度以度计。
 FOCUS_GRACE = 3.0                 # 最近一次工具事件之后，继续保持专注的时间
 FOCUS_ENTER, FOCUS_EXIT = 0.4, 0.5  # 低头和回正的过渡时长
-FOCUS_ANGLE, FOCUS_DROP = 2.5, 3.5  # 绕 neck 向电脑倾斜，头部往下走
+FOCUS_ANGLE, FOCUS_DROP = 5.5, 11.0  # 绕 neck 向电脑倾斜，头部往下走
 FOCUS_EYE_DROP = 2.0              # 专注时眼部件向下移，预览按原图像素取整
 FOCUS_HAIR, FOCUS_AHOGE = 1.1, 3.0  # 过渡中发丝、呆毛的单次摆动幅度
-SPARK_COUNT = (3, 6)              # 每阵的粒子数
+SPARK_COUNT = (3, 5)              # 每阵的粒子数
 SPARK_STEP = (0.08, 0.25)         # 同一阵内相邻粒子的发射间隔
 SPARK_GAP = (0.5, 1.5)            # 前一阵结束到下一阵开始的停顿
-SPARK_SIZE = (2, 4)               # 方块边长，按原图像素计
-SPARK_RISE, SPARK_OUT = (6.0, 12.0), (6.0, 12.0)  # 上飘、外飘的最终位移
-SPARK_LIFETIME = 0.3              # 粒子从发射到淡出的时长
-SPARK_COLORS = ("#E3DCD5", "#FFFDF5", "#F6A65E")  # 浅灰、暖白、少量橙色
+SPARK_SIZE = (10, 16)             # 方块填色边长，按原图像素计
+SPARK_TRAVEL = (25.0, 40.0)       # 向上、向外的合计位移
+SPARK_DIRECTION = (27.0, 63.0)   # 从向外的水平方向往上量
+SPARK_LIFETIME = 0.45             # 粒子从发射到淡出的时长
+SPARK_COLORS = ("#A79588", "#E6CEA6", "#DF8847")  # 暖灰、米白、少量橙色
+SPARK_OUTLINE, SPARK_OUTLINE_PX = "#5B4037", 1  # 描边色和成片像素宽度
 SPARK_GLOW, SPARK_GLOW_RADIUS = 0.33, 3.0  # 光晕的相对透明度和往外扩的距离
 SPARK_HAND_OFFSETS = ((181, 162), (402, 202))  # 两侧手指上方相对 arms_hold 裁片原点的 rig 坐标
 TILT_WAIT = (3.0, 6.0)             # 专注回正后额外空多久才歪头
@@ -153,8 +155,11 @@ class _Sparks:
                     return
                 self.remaining = self.rng.randint(*SPARK_COUNT)
             born = self.next_at
-            spark = Spark(self.rng.choice((-1, 1)), self.rng.uniform(*SPARK_OUT),
-                          -self.rng.uniform(*SPARK_RISE), self.rng.randint(*SPARK_SIZE),
+            side = self.rng.choice((-1, 1))
+            travel = self.rng.uniform(*SPARK_TRAVEL)
+            direction = math.radians(self.rng.uniform(*SPARK_DIRECTION))
+            spark = Spark(side, travel * math.cos(direction), -travel * math.sin(direction),
+                          self.rng.randint(*SPARK_SIZE),
                           self.rng.choice((*SPARK_COLORS, *SPARK_COLORS[:2])), 1.0)
             if self.time - born < SPARK_LIFETIME:
                 self.live.append((born, spark))

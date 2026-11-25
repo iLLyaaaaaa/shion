@@ -52,6 +52,8 @@ def test_focus_enters_holds_and_returns_without_periodic_nods(motion):
         state = sample(motion, t)
         assert state.focus
         assert state.head_roll == FOCUS_ANGLE and state.head_y == FOCUS_DROP
+        assert 5 <= state.head_roll <= 6 and 10 <= state.head_y <= 12
+        assert state.eye_drop == 2
         assert state.hair == state.ahoge == 0
     event(motion, 23, "PostToolUse")
     assert sample(motion, 23 + FOCUS_GRACE).head_roll == FOCUS_ANGLE
@@ -288,6 +290,23 @@ def test_spark_bursts_have_randomized_cadence_and_need_a_running_tool(motion):
             bursts[-1] += 1
     assert len(bursts) >= 3
     assert all(SPARK_COUNT[0] <= count <= SPARK_COUNT[1] for count in bursts[:-1])
+
+
+def test_spark_size_travel_and_fade_in_rig_pixels(motion):
+    event(motion, 0, "PreToolUse")
+    first = sample(motion, 0).sparks[0]
+    assert 10 <= first.size <= 16
+    assert (first.dx, first.dy, first.opacity) == (0, 0, 1)
+
+    halfway = sample(motion, 0.225).sparks[0]
+    assert halfway.dx > 0 > halfway.dy
+    assert 25 <= math.hypot(halfway.dx, halfway.dy) / 0.75 <= 40
+    assert halfway.opacity == pytest.approx(0.25)
+
+    before_end = sample(motion, 0.449).sparks
+    at_end = sample(motion, 0.45).sparks
+    assert before_end[0].opacity < 0.001
+    assert len(at_end) == len(before_end) - 1
 
 
 def test_focus_grace_finishes_only_the_already_started_spark_burst(motion):

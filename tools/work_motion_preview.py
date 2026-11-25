@@ -28,7 +28,8 @@ from shion.v3_display import NECK_TO_HIP, arms_for, state_pose, texture_scale
 from shion.v3_layers import affine_ok, render_affine
 from shion.v3_prewarm import quantize_eye
 from shion.work_motion import (FOCUS_EXIT, FOCUS_GRACE, SPARK_GLOW, SPARK_GLOW_RADIUS, SPARK_HAND_OFFSETS,
-                               THINK_DOT_COUNT, TILT_HOLD, TILT_IN, Face, Motion, WorkMotion, YAWN_AFTER)
+                               SPARK_OUTLINE, SPARK_OUTLINE_PX, THINK_DOT_COUNT, TILT_HOLD, TILT_IN,
+                               Face, Motion, WorkMotion, YAWN_AFTER)
 from tools.make_media import HERO_SIZE, SCALE, card, downsample, media_application, pil_image
 from tools.v3_s0_faces import MOUTH_K
 from v3proto.animation import Animator, Settings
@@ -327,19 +328,24 @@ class Preview:
             x, y = transform_point(hold, (hold_part["x"] + offset_x, hold_part["y"] + offset_y))
             px = FOOT[0] + round((x - foot_x + side * spark.dx) * scale)
             py = FOOT[1] + round((y - foot_y + spark.dy) * scale)
-            # 2～4 原图像素在卡片上不到 1 像素，先画到更密的网格再降采样。
+            # 方块先在更密的网格上画，描边按成片像素换算。
             supersample = 4
             size = max(1, round(spark.size * scale * supersample))
+            stroke = SPARK_OUTLINE_PX * SCALE * supersample
             radius = round(SPARK_GLOW_RADIUS * scale * supersample)
-            half = math.ceil((size / 2 + radius) / supersample)
+            half = math.ceil((size / 2 + stroke + radius) / supersample)
             stamp = 2 * half + 1
             glow = Image.new("RGBA", (stamp * supersample, stamp * supersample))
             draw = ImageDraw.Draw(glow)
             rgb = ImageColor.getrgb(spark.color)
+            edge = ImageColor.getrgb(SPARK_OUTLINE)
             left = (glow.width - size) // 2
             right = left + size - 1
-            draw.ellipse((left - radius, left - radius, right + radius, right + radius),
+            outer_left, outer_right = left - stroke, right + stroke
+            draw.ellipse((outer_left - radius, outer_left - radius, outer_right + radius, outer_right + radius),
                          fill=(*rgb, round(255 * SPARK_GLOW * spark.opacity)))
+            draw.rectangle((outer_left, outer_left, outer_right, outer_right),
+                           fill=(*edge, round(255 * spark.opacity)))
             draw.rectangle((left, left, right, right), fill=(*rgb, round(255 * spark.opacity)))
             view.alpha_composite(glow.resize((stamp, stamp), Image.Resampling.LANCZOS), (px - half, py - half))
 
@@ -408,11 +414,12 @@ def write_session_gif(path: Path, frames: list[Image.Image]) -> int:
 
 
 def write_session_mp4(path: Path, frames: list[Image.Image]) -> int:
-    """超过 GIF 大小目标时，用本机已有的 FFmpeg 从原始 RGB 帧另外输出视频。"""
+    """用本机已有的 FFmpeg 从原始 RGB 帧输出视频。"""
     ffmpeg = which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError(f"{path.name} 需要 PATH 上的 FFmpeg")
     width, height = HERO_SIZE
+    path.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=path.parent) as directory:
         candidate = Path(directory) / path.name
         command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "rawvideo",
@@ -430,17 +437,24 @@ def write_session_mp4(path: Path, frames: list[Image.Image]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("clip", nargs="?", choices=CLIPS, help="只渲染指定片段，默认渲染全部")
+    parser.add_argument("clip", nargs="?", choices=(*CLIPS, "session-mp4"),
+                        help="只渲染指定片段，默认渲染全部；session-mp4 只输出会话视频")
     parser.add_argument("--seed", type=int, default=42, help="调度器与 V3 动画器的随机种子")
     args = parser.parse_args(argv)
 
     app = media_application()
-    for name in (args.clip,) if args.clip else CLIPS:
+    for clip in (args.clip,) if args.clip else CLIPS:
+        name = "session" if clip == "session-mp4" else clip
         motions = simulation(name, args.seed)
         print(f"正在渲染 {name} ({len(motions)} 帧)", flush=True)
         preview = Preview("right" if name == "focus-left" else "left", args.seed,
                           still_tail=name.startswith("focus"), caption=name == "session")
         frames = [preview.frame(i, motion, event) for i, (motion, event) in enumerate(motions)]
+        if clip == "session-mp4":
+            video = OUTPUT / "session.mp4"
+            size = write_session_mp4(video, frames)
+            print(f"{video.relative_to(ROOT)}  {size:,} bytes", flush=True)
+            continue
         path = OUTPUT / ("screen-left/focus.gif" if name == "focus-left" else f"{name}.gif")
         size = write_session_gif(path, frames) if name == "session" else write_gif(path, frames)
         print(f"{path.relative_to(ROOT)}  {size:,} bytes", flush=True)
