@@ -4,6 +4,27 @@
 
 ## 当前状态总览
 
+### 2026-11-25 诗音工作状态小动作 · GIF 原型
+
+- 从 `master` 的 `a7fe9ac` 开出 `feature/work-motion`。`shion/work_motion.py` 只接收模拟时钟、Claude Code hook 元数据、活跃度和互动开关。工具按会话和调用 ID 配对，缺 ID 的调用按会话内串行处理。Stop 后 5 分钟内接续保留累计工作时长，停工期间暂停计时。互动立即结束当前短动作，松开后按当时的工具状态恢复持续动作。
+- `tools/work_motion_preview.py` 走 README 英雄图使用的 V3 动画器、仿射/网格渲染和卡片。沿用工作姿势的笔记本和脸颊换边，保留呼吸，用头和发丝表现打字。手臂微动需要单独的手臂部件。哈欠沿用现有 yawn 部件和上抻动作，半睁眼沿用现有 tired 表情。
+- 产物都在独立 worktree 的 `build/work-motion/`（Git 忽略），480 × 360，按 30 fps 取帧。片段为 `typing.gif`、`tilt.gif`、`thinking.gif`、`success.gif`、`failure.gif`、`tired.gif`、`session.gif`，左半屏右鼓脸颊版本为 `screen-left/typing.gif`。脚本可加片段名（左半屏用 `typing-left`）和 `--seed`，默认种子为 42。
+- 打字片段在 6 秒工具链后保留 3 秒等待及 0.5 秒缓出。思考片段完整演示 25 秒工具和成功反应，失败片段演示冷却内第二次失败。疲劳片段从 29:58.5 起播，再快进到半睁眼。60 秒会话预热了前 29:38 的工作时长，演示用 40 秒的哈欠间隔，短动作间隔沿用默认值。字幕固定在人物下方。
+- 假时钟和固定种子专项测试 17 项通过。与 V3 状态姿态和 README 媒体测试合跑，共 47 项通过。另用 200 个种子验证 60 秒会话的动作覆盖及末尾 Stop。
+- 验收看这八个 GIF，重点看打字节奏与缓出、左右歪头回正时的眨眼、担心眉和波浪嘴、思考气泡以及换边。待用户确认原型观感。运行逻辑接入留到后续。
+
+所有动作参数都在 `shion/work_motion.py` 顶部。时间为秒，位移为原图像素，角度为度。
+
+| 动作 | 参数 |
+| --- | --- |
+| A 打字 | `TYPING_GRACE` 3，`TYPING_ATTACK` 0.16，`TYPING_RELEASE` 0.5，`TYPING_HZ` 2.2 Hz，`TYPING_DEPTH` 6～10，`TYPING_JITTER_HZ` 0.43 / 0.73 Hz，`TYPING_PHASE_JITTER` 0.48 / 0.23 弧度，`TYPING_HAIR` 0.9，`TYPING_AHOGE` 2.8，`TYPING_HAIR_LAG` 0.75 弧度 |
+| B 歪头 | `TILT_WAIT` 3～6，`TILT_ANGLE` 4～6，`TILT_IN` 0.4，`TILT_HOLD` 1.2，`TILT_OUT` 0.6，`TILT_BLINK_AT` 0.29，`TILT_BLINK_LENGTH` 0.18，`BLINK_CLOSED` 0.06 |
+| C 思考 | `THINK_AFTER` 20，`THINK_ANGLE` 2，`THINK_PERIOD` 3，`THINK_DOT_STEP` 0.4，`THINK_DOT_COUNT` 3 |
+| D 成功 | `SUCCESS_LONG` 5，`SUCCESS_CHANCE` 0.25，`SUCCESS_COOLDOWN` 30，`SUCCESS_LENGTH` 0.6，`SUCCESS_NOD` 8，`SUCCESS_AHOGE` 4，`SUCCESS_AHOGE_CYCLES` 2 |
+| E 失败 | `FAILURE_COOLDOWN` 60，`FAILURE_IN` 0.15，`FAILURE_HOLD` 0.8，`FAILURE_OUT` 0.35，`FAILURE_ANGLE` −3，`FAILURE_LIFT` −4，`WORRIED_LENGTH` 1.5 |
+| F 疲劳 | `YAWN_AFTER` 1800，`STOP_GRACE` 300，`YAWN_GAP` 240～360，`YAWN_RISE` 0.7，`YAWN_HOLD` 1.0，`YAWN_FALL` 0.8，`YAWN_LIFT` −8，`YAWN_STRETCH` 0.015，`HALF_EYE_FRACTION` 0.40～0.45，`HALF_EYE_LENGTH` 2 |
+| 短动作 | `SHORT_GAP` 8～15，失败可立即覆盖当前短动作 |
+
 ### 2026-11-24 诗音 3.2.0 · 已发布
 
 - `master` 快进到 `a0c2377`，向 `origin/master` 推送 22 个提交。附注标签 `v3.2.0` 指向 `a0c2377`，`v3.1.0` 指向 `03a92aa`，3.1.0 内容并入 3.2.0。已核对 GitHub 上的分支和标签指向，发布提交的 552 个文件与本地 Git 清单逐项一致。
