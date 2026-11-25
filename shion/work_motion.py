@@ -9,24 +9,12 @@ import random
 
 # 所有时间以秒计，位移以原图像素计，角度以度计。
 FOCUS_GRACE = 3.0                 # 最近一次工具事件之后，继续保持专注的时间
-FOCUS_ENTER, FOCUS_EXIT = 0.4, 0.5  # 低头和回正的过渡时长
-FOCUS_ANGLE, FOCUS_DROP = 5.5, 11.0  # 绕 neck 向电脑倾斜，头部往下走
+FOCUS_ENTER, FOCUS_EXIT = 0.4, 0.5  # 下沉和回升的过渡时长
+FOCUS_DROP = 11.0                 # 专注时整头下沉，不转头
 FOCUS_EYE_DROP = 2.0              # 专注时眼部件向下移，预览按原图像素取整
-FOCUS_HAIR, FOCUS_AHOGE = 1.1, 3.0  # 过渡中发丝、呆毛的单次摆动幅度
-SPARK_COUNT = (3, 5)              # 每阵的粒子数
-SPARK_STEP = (0.08, 0.25)         # 同一阵内相邻粒子的发射间隔
-SPARK_GAP = (0.5, 1.5)            # 前一阵结束到下一阵开始的停顿
-SPARK_SIZE = (10, 16)             # 方块填色边长，按原图像素计
-SPARK_TRAVEL = (25.0, 40.0)       # 向上、向外的合计位移
-SPARK_DIRECTION = (27.0, 63.0)   # 从向外的水平方向往上量
-SPARK_LIFETIME = 0.45             # 粒子从发射到淡出的时长
-SPARK_COLORS = ("#F1AA4D", "#FFD47C", "#E98A3E")  # 橙、金黄、少量深橙
-SPARK_OUTLINE, SPARK_OUTLINE_PX = "#5B4037", 1  # 描边色和成片像素宽度
-SPARK_GLOW, SPARK_GLOW_RADIUS = 0.33, 3.0  # 光晕的相对透明度和往外扩的距离
-SPARK_LID_OFFSETS = ((-18, 75), (685, 64))  # 以 arms_hold 原点定位电脑上沿外侧的留白
 TILT_WAIT = (3.0, 6.0)             # 专注回正后额外空多久才歪头
 TILT_ANGLE = (4.0, 6.0)            # 歪头幅度，两侧等概率
-TILT_IN, TILT_HOLD, TILT_OUT = 0.4, 1.2, 0.6  # 歪头缓入、停留、回正
+TILT_IN, TILT_HOLD, TILT_OUT = 0.4, 0.6, 0.6  # 歪头缓入、停留、回正
 TILT_BLINK_AT, TILT_BLINK_LENGTH = 0.29, 0.18  # 回正阶段何时开始眨眼及持续多久
 BLINK_CLOSED = 0.06                # 眨眼最闭时的开合比例
 THINK_AFTER = 20.0                 # 单个工具运行超过这么久才思考
@@ -56,7 +44,6 @@ _SHORT_LENGTH = {
     "half_eye": HALF_EYE_LENGTH,
 }
 _TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
-_SPARK_PAUSES = {"success", "failure", "repeat_failure", "yawn"}
 
 
 @dataclass(frozen=True)
@@ -66,30 +53,18 @@ class Face:
 
 
 @dataclass(frozen=True)
-class Spark:
-    side: int
-    dx: float
-    dy: float
-    size: int
-    color: str
-    opacity: float
-
-
-@dataclass(frozen=True)
 class Motion:
     focus: bool = False
     thinking: bool = False
     short: str | None = None
     head_y: float = 0.0
     head_roll: float = 0.0
-    hair: float = 0.0
     ahoge: float = 0.0
     body_stretch: float = 0.0
     eye_scale: float = 1.0
     eye_drop: float = 0.0
     face: Face = Face()
     dots: int = 0
-    sparks: tuple[Spark, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -120,60 +95,10 @@ class _Focus:
     origin: float = 0.0
     active: bool = False
 
-    def sample(self, now: float) -> tuple[float, float]:
+    def sample(self, now: float) -> float:
         length = FOCUS_ENTER if self.active else FOCUS_EXIT
-        phase = min(1.0, max(0.0, (now - self.start) / length))
         change = float(self.active) - self.origin
-        amount = self.origin + change * _smooth(phase)
-        sway = change * math.sin(math.pi * phase) ** 2 if 0 < phase < 1 else 0.0
-        return amount, sway
-
-
-class _Sparks:
-    """用独立随机流安排发射。暂停时只冻结发射倒计时，已经冒出的粒子收掉。"""
-
-    def __init__(self, seed: int | None):
-        self.rng = random.Random(seed)
-        self.time = self.next_at = 0.0
-        self.remaining = 0
-        self.live: list[tuple[float, Spark]] = []
-
-    def clear(self) -> None:
-        self.remaining = 0
-        self.next_at = self.time
-        self.live.clear()
-
-    def step(self, elapsed: float, *, running: bool, grace: bool, frame: bool = False) -> None:
-        self.time += elapsed
-        self.live = [(at, spark) for at, spark in self.live if self.time - at < SPARK_LIFETIME]
-        if not running and not grace:
-            self.remaining = 0
-        while self.next_at < self.time or (frame and self.next_at == self.time):
-            if not self.remaining:
-                if not running:
-                    self.next_at = self.time
-                    return
-                self.remaining = self.rng.randint(*SPARK_COUNT)
-            born = self.next_at
-            side = self.rng.choice((-1, 1))
-            travel = self.rng.uniform(*SPARK_TRAVEL)
-            direction = math.radians(self.rng.uniform(*SPARK_DIRECTION))
-            spark = Spark(side, travel * math.cos(direction), -travel * math.sin(direction),
-                          self.rng.randint(*SPARK_SIZE),
-                          self.rng.choice((*SPARK_COLORS, *SPARK_COLORS[:2])), 1.0)
-            if self.time - born < SPARK_LIFETIME:
-                self.live.append((born, spark))
-            self.remaining -= 1
-            self.next_at += self.rng.uniform(*(SPARK_STEP if self.remaining else SPARK_GAP))
-
-    def sample(self) -> tuple[Spark, ...]:
-        result = []
-        for born, spark in self.live:
-            age = (self.time - born) / SPARK_LIFETIME
-            travel = 1.0 - (1.0 - age) ** 2
-            result.append(Spark(spark.side, spark.dx * travel, spark.dy * travel,
-                                spark.size, spark.color, (1.0 - age) ** 2))
-        return tuple(result)
+        return self.origin + change * _smooth((now - self.start) / length)
 
 
 class WorkMotion:
@@ -188,7 +113,6 @@ class WorkMotion:
         self._clock = clock
         self._last = clock()
         self._rng = random.Random(seed)
-        self._sparks = _Sparks(seed)
         self._yawn_gap = yawn_gap
         self._quiet = activity == "quiet"
         self._interacting = False
@@ -222,17 +146,6 @@ class WorkMotion:
             self._worked = 0.0
             self._yawn_at = YAWN_AFTER
             self._half_eye_at = math.inf
-        if not (self._quiet or self._interacting):
-            spark_start = self._last
-            if self._short is not None and self._short.name in _SPARK_PAUSES:
-                spark_start = min(now, self._short.end)
-            if self._tools:
-                self._sparks.step(now - spark_start, running=True, grace=False)
-            else:
-                grace_end = min(now, max(spark_start, self._focus_until))
-                self._sparks.step(grace_end - spark_start, running=False, grace=True)
-                if now > grace_end:
-                    self._sparks.step(now - grace_end, running=False, grace=False)
         if self._focus.active and not self._tools and now >= self._focus_until:
             self._set_focus(False, self._focus_until)
         self._last = now
@@ -251,7 +164,6 @@ class WorkMotion:
         self._quiet = activity == "quiet"
         if self._quiet:
             self._cancel_short(now)
-            self._sparks.clear()
 
     def set_interacting(self, active: bool) -> None:
         """拖动、按住、捏脸、敲头、拎起共用这个即时开关。"""
@@ -262,21 +174,18 @@ class WorkMotion:
         if active:
             self._cancel_short(now)
             self._focus = _Focus(now)
-            self._sparks.clear()
         elif self._tools or now < self._focus_until:
             self._set_focus(True, now)
 
     def _set_focus(self, active: bool, at: float) -> None:
         if active != self._focus.active:
-            amount, _ = self._focus.sample(at)
+            amount = self._focus.sample(at)
             self._focus = _Focus(at, amount, active)
 
     def _start_short(self, name: str, now: float, *, tilt: float = 0.0) -> None:
         self._short = _Short(name, now, tilt)
         self._short_gap = self._rng.uniform(*SHORT_GAP)
         self._short_ready_at = self._short.end + self._short_gap
-        if name in _SPARK_PAUSES:
-            self._sparks.live.clear()
 
     def event(self, kind: str, *, session: str = "", tool_id: str = "",
               provider: str = "claude_code") -> None:
@@ -292,14 +201,12 @@ class WorkMotion:
             if had_tools and not self._tools:
                 self._focus_until = now
                 self._set_focus(False, now)
-                self._sparks.clear()
             if not self._sessions:
                 self._stopped_at = now
                 if now < self._focus_until:
                     self._focus_until = now
                     self._set_focus(False, now)
                 self._cancel_short(now)
-                self._sparks.clear()
             return
 
         key = (session, tool_id)
@@ -360,18 +267,16 @@ class WorkMotion:
         now = self._advance()
         if self._interacting:
             return Motion()
-        amount, sway = self._focus.sample(now)
+        amount = self._focus.sample(now)
         focus = self._focus.active or amount > 0.0
-        head_y, roll = FOCUS_DROP * amount, FOCUS_ANGLE * amount
-        hair, ahoge = FOCUS_HAIR * sway, FOCUS_AHOGE * sway
+        head_y = FOCUS_DROP * amount
         eye_drop = FOCUS_EYE_DROP * amount
         if self._quiet:
-            return Motion(focus=focus, head_y=head_y, head_roll=roll, hair=hair,
-                          ahoge=ahoge, eye_drop=eye_drop)
+            return Motion(focus=focus, head_y=head_y, eye_drop=eye_drop)
 
         longest = now - min(self._tools.values(), default=now)
         thinking = longest > THINK_AFTER
-        stretch, eyes, dots = 0.0, 1.0, 0
+        roll, ahoge, stretch, eyes, dots = 0.0, 0.0, 0.0, 1.0, 0
         face = Face()
         if thinking:
             elapsed = longest - THINK_AFTER
@@ -406,10 +311,6 @@ class WorkMotion:
                     face = Face(base="yawn")
                 case "half_eye":
                     face = Face(base="tired", mouth=face.mouth)
-        sparks = ()
-        if short is None or short.name not in _SPARK_PAUSES:
-            self._sparks.step(0.0, running=bool(self._tools), grace=now < self._focus_until, frame=True)
-            sparks = self._sparks.sample()
         return Motion(focus=focus, thinking=thinking, short=short.name if short else None,
-                      head_y=head_y, head_roll=roll, hair=hair, ahoge=ahoge, body_stretch=stretch,
-                      eye_scale=eyes, eye_drop=eye_drop, face=face, dots=dots, sparks=sparks)
+                      head_y=head_y, head_roll=roll, ahoge=ahoge, body_stretch=stretch,
+                      eye_scale=eyes, eye_drop=eye_drop, face=face, dots=dots)

@@ -18,7 +18,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from PIL import Image, ImageColor, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -26,14 +26,12 @@ if str(ROOT) not in sys.path:
 
 from shion.v3_display import NECK_TO_HIP, arms_for, state_pose, texture_scale
 from shion.v3_prewarm import quantize_eye
-from shion.work_motion import (FOCUS_EXIT, FOCUS_GRACE, SPARK_GLOW, SPARK_GLOW_RADIUS, SPARK_LID_OFFSETS,
-                               SPARK_OUTLINE, SPARK_OUTLINE_PX, THINK_DOT_COUNT, TILT_HOLD, TILT_IN,
+from shion.work_motion import (FOCUS_EXIT, FOCUS_GRACE, THINK_DOT_COUNT, TILT_HOLD, TILT_IN,
                                Face, Motion, WorkMotion, YAWN_AFTER)
 from tools.make_media import HERO_SIZE, SCALE, card, downsample, media_application, pil_image
 from tools.v3_s0_faces import MOUTH_K
 from v3proto.animation import Animator, Settings
 from v3proto.face import brows_image, register_plate_variant
-from v3proto.motion import transform_point
 from v3proto.render import Renderer
 
 FPS = 30
@@ -271,7 +269,6 @@ class Preview:
         self.working = state_pose("working")
         self.still_tail = still_tail
         self.rest_frame = None
-        self.spark_side = -1 if side == "right" else 1
         self.font = None
         if caption:
             fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
@@ -283,14 +280,12 @@ class Preview:
         pose = self.working.apply(self.animator.advance(1 / FPS if index else 0.0))
         eye_drop = int(motion.eye_drop + 0.5)
         settings = replace(self.settings, expression=face_alias(self.rig, motion.face, eye_drop))
-        hair = {name: motion.hair for name in ("bangs", "side_hair_l", "side_hair_r")}
-        hair["ahoge"] = motion.ahoge
         pose = replace(pose,
                        head_y=pose.head_y + motion.head_y - motion.body_stretch * NECK_TO_HIP,
                        body_scale=pose.body_scale + motion.body_stretch,
                        head_roll=pose.head_roll + motion.head_roll,
                        eye_scale=quantize_eye(min(pose.eye_scale, motion.eye_scale)),
-                       angles=hair)
+                       angles={"ahoge": motion.ahoge})
         # Use the head-touch surface path from entry to recovery, including blink frames.
         picture = self.renderer.render(settings, pose)
         image = pil_image(picture)
@@ -302,8 +297,6 @@ class Preview:
         if self.font and y + y1 - y0 + (HERO_SIZE[1] * SCALE - VIEWPORT[1]) // 2 >= FOOTER_Y:
             raise ValueError("人物进入字幕区域")
         view = Image.new("RGBA", VIEWPORT)
-        if motion.sparks:
-            self.draw_sparks(view, motion, pose)
         view.alpha_composite(image.crop((x0, y0, x1, y1)), (x, y))
         if motion.dots:
             draw_thinking(view, motion.dots)
@@ -314,38 +307,6 @@ class Preview:
         if self.still_tail and index / FPS >= FOCUS_REST_AT:
             self.rest_frame = frame
         return frame
-
-    def draw_sparks(self, view: Image.Image, motion: Motion, pose) -> None:
-        scale = self.renderer.scale
-        foot_x, foot_y = self.rig.v3_foot
-        hold_part = self.rig.parts["arms_hold"]
-        hold = self.renderer.matrices(pose)["arms_hold"]
-        for spark in motion.sparks:
-            side = spark.side * self.spark_side
-            offset_x, offset_y = SPARK_LID_OFFSETS[side > 0]
-            x, y = transform_point(hold, (hold_part["x"] + offset_x, hold_part["y"] + offset_y))
-            px = FOOT[0] + round((x - foot_x + side * spark.dx) * scale)
-            py = FOOT[1] + round((y - foot_y + spark.dy) * scale)
-            # 方块先在更密的网格上画，描边按成片像素换算。
-            supersample = 4
-            size = max(1, round(spark.size * scale * supersample))
-            stroke = SPARK_OUTLINE_PX * SCALE * supersample
-            radius = round(SPARK_GLOW_RADIUS * scale * supersample)
-            half = math.ceil((size / 2 + stroke + radius) / supersample)
-            stamp = 2 * half + 1
-            glow = Image.new("RGBA", (stamp * supersample, stamp * supersample))
-            draw = ImageDraw.Draw(glow)
-            rgb = ImageColor.getrgb(spark.color)
-            edge = ImageColor.getrgb(SPARK_OUTLINE)
-            left = (glow.width - size) // 2
-            right = left + size - 1
-            outer_left, outer_right = left - stroke, right + stroke
-            draw.ellipse((outer_left - radius, outer_left - radius, outer_right + radius, outer_right + radius),
-                         fill=(*rgb, round(255 * SPARK_GLOW * spark.opacity)))
-            draw.rectangle((outer_left, outer_left, outer_right, outer_right),
-                           fill=(*edge, round(255 * spark.opacity)))
-            draw.rectangle((left, left, right, right), fill=(*rgb, round(255 * spark.opacity)))
-            view.alpha_composite(glow.resize((stamp, stamp), Image.Resampling.LANCZOS), (px - half, py - half))
 
 
 def indexed_frames(frames: list[Image.Image], palette: Image.Image, tolerance: int) -> list[Image.Image]:

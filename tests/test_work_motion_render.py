@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from scipy.ndimage import binary_dilation
 
-from shion.work_motion import FOCUS_ANGLE, FOCUS_DROP, Face, Motion
+from shion.work_motion import FOCUS_DROP, Face, Motion
 from tools.work_motion_preview import face_alias, simulation
 from v3proto.animation import Pose, Settings
 from v3proto.face import _blink_plate, plate_face
@@ -35,7 +35,7 @@ def test_work_head_motion_transforms_all_composed_layers(standing_renderer, monk
     monkeypatch.setattr(surface, "occupancy", None)
 
     tilt = next(m for m, _ in simulation("tilt", 42) if abs(m.head_roll) > 4)
-    poses = (Motion(head_roll=FOCUS_ANGLE, head_y=FOCUS_DROP), tilt)
+    poses = (Motion(head_y=FOCUS_DROP), tilt)
     for motion in poses:
         pose = Pose(head_roll=motion.head_roll, head_y=motion.head_y)
         output = np.asarray(to_pil(renderer.render(Settings(), pose)))
