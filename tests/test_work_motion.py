@@ -3,8 +3,8 @@ from dataclasses import dataclass, replace
 import pytest
 
 from shion.work_motion import (
-    FAILURE_COOLDOWN, FOCUS_DROP, FOCUS_ENTER, FOCUS_EXIT, FOCUS_GRACE,
-    HALF_EYE_LENGTH, REPEAT_FAILURE_LENGTH, SHORT_GAP, STOP_GRACE,
+    BLINK_CLOSED, FAILURE_COOLDOWN, FOCUS_DROP, FOCUS_ENTER, FOCUS_EXIT, FOCUS_GRACE,
+    REPEAT_FAILURE_LENGTH, SHORT_GAP, STOP_GRACE,
     SUCCESS_COOLDOWN, THINK_AFTER, THINK_DOT_STEP, TILT_BLINK_AT, TILT_BLINK_LENGTH,
     TILT_HOLD, TILT_IN, TILT_OUT, YAWN_AFTER, YAWN_GAP,
     Face, Motion, WorkMotion,
@@ -220,14 +220,56 @@ def test_continuous_work_counts_only_work_and_restarts_after_grace(motion, pause
     assert at_boundary.short == ("yawn" if pause <= STOP_GRACE else None)
 
 
-def test_fatigue_repeats_with_one_half_eye_between_yawns(motion):
+def test_fatigue_repeats_with_one_slow_blink_between_yawns(motion):
     event(motion, 0, "PreToolUse")
     assert sample(motion, YAWN_AFTER).face == Face(base="yawn")
     assert sample(motion, YAWN_AFTER + 1).body_stretch > 0
-    assert sample(motion, YAWN_AFTER + 200).face.base == "tired"
-    assert sample(motion, YAWN_AFTER + 200 + HALF_EYE_LENGTH).short is None
+    assert sample(motion, YAWN_AFTER + 200).short == "slow_blink"
+    assert sample(motion, YAWN_AFTER + 201.5).short is None
     assert sample(motion, YAWN_AFTER + YAWN_GAP[0] - 1).short is None
     assert sample(motion, YAWN_AFTER + YAWN_GAP[1]).short == "yawn"
+
+
+def test_slow_blink_closes_holds_and_returns_to_the_focus_pose(motion):
+    event(motion, 0, "PreToolUse")
+    sample(motion, YAWN_AFTER)
+    start = YAWN_AFTER + 200
+    base = sample(motion, start)
+    assert base.head_y == FOCUS_DROP and base.eye_scale == 1
+
+    closing = sample(motion, start + .2)
+    assert closing.eye_scale == pytest.approx((1 + BLINK_CLOSED) / 2)
+    assert closing.head_y == pytest.approx(FOCUS_DROP + 3)
+    for age in (.4, .7, 1.0):
+        closed = sample(motion, start + age)
+        assert closed.eye_scale == pytest.approx(BLINK_CLOSED)
+        assert closed.head_y == pytest.approx(FOCUS_DROP + 6)
+        assert closed.suppress_auto_blink and closed.face == base.face
+
+    rising = sample(motion, start + 1.15)
+    assert rising.head_y == pytest.approx(FOCUS_DROP + 3)
+    reopening = sample(motion, start + 1.3)
+    assert reopening.head_y == pytest.approx(FOCUS_DROP)
+    assert BLINK_CLOSED < reopening.eye_scale < 1
+    end = sample(motion, start + 1.5)
+    assert end.eye_scale == 1 and end.head_y == FOCUS_DROP
+    assert end.short is None and end.suppress_auto_blink
+    assert sample(motion, start + 2.499).suppress_auto_blink
+    assert not sample(motion, start + 2.5).suppress_auto_blink
+
+
+def test_interaction_cancels_slow_blink_and_retains_the_one_second_guard(motion):
+    event(motion, 0, "PreToolUse")
+    sample(motion, YAWN_AFTER)
+    at = YAWN_AFTER + 200
+    assert sample(motion, at).short == "slow_blink"
+    sample(motion, at + .4)
+    _, scheduler = motion
+    scheduler.set_interacting(True)
+    assert sample(motion, at + .6) == Motion(suppress_auto_blink=True)
+    scheduler.set_interacting(False)
+    assert sample(motion, at + 1.39).suppress_auto_blink
+    assert not sample(motion, at + 1.41).suppress_auto_blink
 
 
 def test_provider_duplicates_parallel_sessions_and_stop(motion):
