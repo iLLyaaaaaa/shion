@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage as nd
 
-from .motion import rooted_rotation_inverse
+from .motion import pivot_matrix, rooted_rotation_inverse
 from .sampling import warp_mesh
 
 
@@ -254,9 +254,11 @@ class HeadSurface:
         if pose.head_roll:
             root=self.r.rig.pivots['neck']
             rx=(root[0]-self.x)*self.r.scale;ry=(root[1]-self.y)*self.r.scale
-            theta=np.deg2rad(-pose.head_roll);c,s=np.cos(theta),np.sin(theta)
-            mx=rx+c*(self.mx-rx)-s*(self.my-ry)
-            my=ry+s*(self.mx-rx)+c*(self.my-ry)
+            # Map the whole composed head through the inverse neck rotation
+            # before looking up the local hair displacement.
+            inverse = pivot_matrix((rx, ry), -pose.head_roll)
+            mx = inverse[0, 0]*self.mx + inverse[0, 1]*self.my + inverse[0, 2]
+            my = inverse[1, 0]*self.mx + inverse[1, 1]*self.my + inverse[1, 2]
             coords=np.array([(my+.5)/self.step_y-.5,(mx+.5)/self.step_x-.5],dtype=np.float32)
         ox=mx+nd.map_coordinates(dx,coords,order=1,mode='nearest')
         oy=my+nd.map_coordinates(dy,coords,order=1,mode='nearest')

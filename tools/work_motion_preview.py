@@ -25,15 +25,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from shion.v3_display import NECK_TO_HIP, arms_for, state_pose, texture_scale
-from shion.v3_layers import affine_ok, render_affine
 from shion.v3_prewarm import quantize_eye
-from shion.work_motion import (FOCUS_EXIT, FOCUS_GRACE, SPARK_GLOW, SPARK_GLOW_RADIUS, SPARK_HAND_OFFSETS,
+from shion.work_motion import (FOCUS_EXIT, FOCUS_GRACE, SPARK_GLOW, SPARK_GLOW_RADIUS, SPARK_LID_OFFSETS,
                                SPARK_OUTLINE, SPARK_OUTLINE_PX, THINK_DOT_COUNT, TILT_HOLD, TILT_IN,
                                Face, Motion, WorkMotion, YAWN_AFTER)
 from tools.make_media import HERO_SIZE, SCALE, card, downsample, media_application, pil_image
 from tools.v3_s0_faces import MOUTH_K
 from v3proto.animation import Animator, Settings
-from v3proto.face import brows_image
+from v3proto.face import brows_image, register_plate_variant
 from v3proto.motion import transform_point
 from v3proto.render import Renderer
 
@@ -220,6 +219,7 @@ def face_alias(rig, face: Face, eye_drop: int) -> str:
         rig.images[key] = image
         rig.order.append(key)
     rig.faces += (alias,)
+    register_plate_variant(rig, alias, face.base)
     return alias
 
 
@@ -291,10 +291,8 @@ class Preview:
                        head_roll=pose.head_roll + motion.head_roll,
                        eye_scale=quantize_eye(min(pose.eye_scale, motion.eye_scale)),
                        angles=hair)
-        if affine_ok(pose):
-            picture = render_affine(self.renderer, settings, pose)
-        else:
-            picture = self.renderer.render(settings, pose)
+        # Use the head-touch surface path from entry to recovery, including blink frames.
+        picture = self.renderer.render(settings, pose)
         image = pil_image(picture)
         x0, y0, x1, y1 = image.getchannel("A").getbbox()
         foot_x, foot_y = (round(v * self.renderer.scale) for v in self.rig.v3_foot)
@@ -304,9 +302,9 @@ class Preview:
         if self.font and y + y1 - y0 + (HERO_SIZE[1] * SCALE - VIEWPORT[1]) // 2 >= FOOTER_Y:
             raise ValueError("人物进入字幕区域")
         view = Image.new("RGBA", VIEWPORT)
-        view.alpha_composite(image.crop((x0, y0, x1, y1)), (x, y))
         if motion.sparks:
             self.draw_sparks(view, motion, pose)
+        view.alpha_composite(image.crop((x0, y0, x1, y1)), (x, y))
         if motion.dots:
             draw_thinking(view, motion.dots)
         frame = card(view, HERO_SIZE, crop=False)
@@ -324,7 +322,7 @@ class Preview:
         hold = self.renderer.matrices(pose)["arms_hold"]
         for spark in motion.sparks:
             side = spark.side * self.spark_side
-            offset_x, offset_y = SPARK_HAND_OFFSETS[side > 0]
+            offset_x, offset_y = SPARK_LID_OFFSETS[side > 0]
             x, y = transform_point(hold, (hold_part["x"] + offset_x, hold_part["y"] + offset_y))
             px = FOOT[0] + round((x - foot_x + side * spark.dx) * scale)
             py = FOOT[1] + round((y - foot_y + spark.dy) * scale)

@@ -1,0 +1,101 @@
+"""Work previews and V3 gestures share coordinate and face-plate invariants."""
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from scipy.ndimage import binary_dilation
+
+from shion.work_motion import FOCUS_ANGLE, FOCUS_DROP, Face, Motion
+from tools.work_motion_preview import face_alias, simulation
+from v3proto.animation import Pose, Settings
+from v3proto.face import _blink_plate, plate_face
+from v3proto.motion import pivot_matrix, transform_point, translation
+from v3proto.render import Renderer, Rig, to_pil
+
+
+@pytest.fixture(scope="module", params=("left", "right"))
+def standing_renderer(request):
+    return Renderer(Rig(cheek_side=request.param), .4)
+
+
+def test_work_head_motion_transforms_all_composed_layers(standing_renderer, monkeypatch):
+    renderer = standing_renderer
+    rig, surface = renderer.rig, renderer.head_surface
+    # Reference-position markers stand in for the independently authored layers.
+    points = ((415, 370), (492, 232), (803, 350), (821, 499),
+              (482, 512), (554, 601), (375, 569), (691, 570))
+    colors = ((17, 249, 128), (79, 61, 234), (152, 243, 39), (27, 216, 244),
+              (110, 221, 74), (248, 144, 29), (201, 24, 251), (41, 117, 193))
+    head = np.zeros((surface.h, surface.w, 4), dtype=np.uint8)
+    for (x, y), color in zip(points, colors):
+        px, py = (round((x - surface.x) * renderer.scale),
+                  round((y - surface.y) * renderer.scale))
+        head[py-3:py+4, px-3:px+4] = (*color, 255)
+    monkeypatch.setattr(surface, "compose", lambda settings, pose: head)
+    monkeypatch.setattr(surface, "occupancy", None)
+
+    tilt = next(m for m, _ in simulation("tilt", 42) if abs(m.head_roll) > 4)
+    poses = (Motion(head_roll=FOCUS_ANGLE, head_y=FOCUS_DROP), tilt)
+    for motion in poses:
+        pose = Pose(head_roll=motion.head_roll, head_y=motion.head_y)
+        output = np.asarray(to_pil(renderer.render(Settings(), pose)))
+        expected = translation(0, motion.head_y) @ pivot_matrix(rig.pivots["neck"], motion.head_roll)
+        for point, color in zip(points, colors):
+            ys, xs = np.where(np.all(output[:, :, :3] == color, axis=2) & (output[:, :, 3] == 255))
+            assert len(xs) >= 4
+            target = transform_point(expected, point) * renderer.scale
+            assert [xs.mean(), ys.mean()] == pytest.approx(target, abs=1.2)
+
+
+def test_work_preview_eye_variant_keeps_the_painted_face(standing_renderer):
+    rig = standing_renderer.rig
+    alias = face_alias(rig, Face(), 2)
+    original, origin = plate_face(rig, "neutral", 1)
+    edited, edited_origin = plate_face(rig, alias, 1)
+    assert origin == edited_origin
+    a, b = np.asarray(original), np.asarray(edited)
+    changed = np.any(a != b, axis=2)
+    assert changed.any()
+    # The displaced eyes must stay within the union of their source windows.
+    eye_windows = np.zeros(changed.shape, dtype=bool)
+    for name in rig.face_parts("neutral"):
+        part = rig.parts[name]
+        if part["role"].startswith("eye"):
+            x, y = part["x"] - origin[0], part["y"] - origin[1]
+            w, h = part["size"]
+            eye_windows[y:y+h+2, x:x+w] = True
+    assert not changed[~eye_windows].any()
+
+
+def test_tilt_blink_does_not_replace_the_painted_area_around_eyes(standing_renderer):
+    rig = standing_renderer.rig
+    original, _ = plate_face(rig, "neutral", 1)
+    result, _ = plate_face(rig, "neutral", .1)
+    rest = np.asarray(_blink_plate(rig, "neutral", 1)[0], dtype=int)
+    shut = np.asarray(_blink_plate(rig, "neutral", .1)[0], dtype=int)
+    eye_motion = binary_dilation(np.abs(rest - shut).max(axis=2) > 2, iterations=2)
+    changed = np.any(np.asarray(original) != np.asarray(result), axis=2)
+    assert changed.any() and not changed[~eye_motion].any()
+
+
+@pytest.mark.parametrize("reaction", (None, "happy"))
+def test_blink_keeps_neck_transform_and_non_eye_face_at_fixed_pose(standing_renderer, reaction):
+    renderer = standing_renderer
+    surface = renderer.head_surface
+    settings = Settings(expression="neutral")
+    pose = Pose(head_x=2, head_y=8, head_roll=-3.7, angles={"ahoge": .5}, reaction_face=reaction)
+    closed = replace(pose, eye_scale=.1)
+
+    for opened_mesh, closed_mesh in zip(surface.mesh(pose)[1:], surface.mesh(closed)[1:]):
+        assert np.array_equal(opened_mesh, closed_mesh)
+    open_image = np.asarray(to_pil(renderer.render(settings, pose)))
+    closed_image = np.asarray(to_pil(renderer.render(settings, closed)))
+    diff = np.any(open_image != closed_image, axis=2)
+    assert diff.any()
+    # Outside the eye band, the actual composited pixels cannot jump to a different pose.
+    ys, xs = np.where(diff)
+    inverse = np.linalg.inv(translation(pose.head_x, pose.head_y)
+                            @ pivot_matrix(renderer.rig.pivots["neck"], pose.head_roll))
+    rig_points = inverse @ np.stack((xs / renderer.scale, ys / renderer.scale, np.ones(len(xs))))
+    assert rig_points[1].min() > 425
+    assert rig_points[1].max() < 580

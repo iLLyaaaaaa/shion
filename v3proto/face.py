@@ -24,6 +24,20 @@ def reference_face(rig,expression,eye_scale):
     return skin
 
 
+def register_plate_variant(rig, expression, base):
+    """Keep the original painted plate outside the edited feature pixels."""
+    if not hasattr(rig, "_plate_variant_sources"):
+        rig._plate_variant_sources = {}
+    rig._plate_variant_sources[expression] = base
+    original, origin = plate_face(rig, base, 1.0)
+    old, (x, y) = _blink_plate(rig, base, 1.0)
+    edited, _ = _blink_plate(rig, expression, 1.0)
+    changed = np.any(np.asarray(old) != np.asarray(edited), axis=2)
+    plate = original.copy()
+    plate.paste(edited, (x - origin[0], y - origin[1]), Image.fromarray(changed))
+    rig.expression_plates[expression] = plate, origin
+
+
 def plate_face(rig,expression,eye_scale):
     if expression not in rig.expression_plates:
         return _blink_plate(rig,expression,eye_scale)
@@ -35,6 +49,7 @@ def plate_face(rig,expression,eye_scale):
             rig._mirror_opened[expression]=_blink_plate(rig,expression,1)[0]
         opened=rig._mirror_opened[expression]
         origin=rig.face_plate[1]
+    if eye_scale==1:return opened.copy(),origin
     cache=getattr(rig,'_blink_regions',None)
     if cache is None:cache=rig._blink_regions={}
     if expression not in cache:
@@ -42,11 +57,10 @@ def plate_face(rig,expression,eye_scale):
         rest=np.asarray(_blink_plate(rig,expression,1)[0]).astype(int)
         closed=np.asarray(_blink_plate(rig,expression,.1)[0]).astype(int)
         moving=np.abs(rest-closed).max(-1)>2
-        # Only the two moving eye footprints may replace the original plate.
-        # Mouth, blush and fringe retain exactly the same source pixels.
-        moving=nd.binary_dilation(moving,iterations=8)
+        # Keep the painted plate around the eyes and use a 2px AA margin.
+        # A wider band replaces stable blush/face pixels with the clean plate.
+        moving=nd.binary_dilation(moving,iterations=2)
         cache[expression]=Image.fromarray(moving.astype(np.uint8)*255)
-    if eye_scale==1:return opened.copy(),origin
     blink,_=_blink_plate(rig,expression,eye_scale)
     u=float(np.clip((1-eye_scale)/.25,0,1))
     weight=u*u*(3-2*u)
@@ -73,9 +87,10 @@ def _blink_plate(rig,expression,eye_scale):
             a[np.asarray(rig.fringe_mask.crop(box))>0]=0
             feature=Image.fromarray(a)
         canvas.alpha_composite(feature,(x,y))
-    if expression in rig.expression_plates and rig.source_fringe_mask is not None:
+    fringe_source = getattr(rig, "_plate_variant_sources", {}).get(expression, expression)
+    if fringe_source in rig.expression_plates and rig.source_fringe_mask is not None:
         # The open plates keep the left rig's box; the right-side clean plate has its own.
-        opened,(ox,oy)=rig.expression_plates[expression]
+        opened,(ox,oy)=rig.expression_plates[fringe_source]
         mask=rig.source_fringe_mask.crop((ox,oy,ox+opened.width,oy+opened.height))
         if getattr(rig,'mirror_sum',None) is not None and not rig.painted_right:
             # Original-side fringe pixels would bring back the old right-hand
