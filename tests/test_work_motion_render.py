@@ -6,7 +6,7 @@ import pytest
 from scipy.ndimage import binary_dilation
 
 from shion.work_motion import FOCUS_DROP, Face, Motion
-from tools.work_motion_preview import FPS, Preview, face_alias, guard_slow_blink_entry, simulation
+from tools.work_motion_preview import face_alias, simulation
 from v3proto.animation import Pose, Settings
 from v3proto.face import _blink_plate, plate_face
 from v3proto.motion import pivot_matrix, transform_point, translation
@@ -76,33 +76,6 @@ def test_tilt_blink_does_not_replace_the_painted_area_around_eyes(standing_rende
     eye_motion = binary_dilation(np.abs(rest - shut).max(axis=2) > 2, iterations=2)
     changed = np.any(np.asarray(original) != np.asarray(result), axis=2)
     assert changed.any() and not changed[~eye_motion].any()
-
-
-def test_slow_blink_preview_excludes_overlapping_ordinary_blinks():
-    preview = Preview("left", 42)
-    animator = preview.animator
-    slow = Motion(short="slow_blink", eye_scale=.65, suppress_auto_blink=True)
-    recovery = Motion(suppress_auto_blink=True)
-
-    animator.blink_start = animator.time - .06
-    assert preview.motion_pose(0, slow).eye_scale == .65
-    animator.blink_start = animator.time + 1 / FPS - .06
-    assert preview.motion_pose(1, recovery).eye_scale == 1.0
-    # Discard a blink whose start fell between the last guard frame and its release.
-    animator.blink_start = animator.time + 1 / FPS - .03
-    assert preview.motion_pose(2, Motion()).eye_scale == 1.0
-    animator.blink_start = animator.time + 1 / FPS - .06
-    assert preview.motion_pose(3, Motion()).eye_scale < .2
-
-
-def test_preview_guards_one_ordinary_blink_before_the_slow_blink():
-    normal = Motion(), ""
-    slow = Motion(short="slow_blink", suppress_auto_blink=True), ""
-    timeline = [normal] * 10 + [slow] * 45
-    guard_slow_blink_entry(timeline)
-    assert not any(m.suppress_auto_blink for m, _ in timeline[:5])
-    assert all(m.suppress_auto_blink for m, _ in timeline[5:])
-    assert all(m.short is None and m.eye_scale == 1 for m, _ in timeline[5:10])
 
 
 @pytest.mark.parametrize("reaction", (None, "happy"))

@@ -42,7 +42,7 @@ VIEWPORT = (360 * SCALE, 310 * SCALE)
 FOOT = (VIEWPORT[0] // 2, 286 * SCALE)  # 卡片内的脚底固定在 y=311
 FOOTER_Y = 319 * SCALE
 WARMUP_END = -12.0
-SESSION_YAWN_GAP = (40.0, 40.0)  # 让慢眨眼也装进 60 秒，真实默认间隔仍为 4～6 分钟
+SESSION_YAWN_GAP = (40.0, 40.0)  # 会话演示压缩哈欠间隔，默认间隔仍为 4～6 分钟
 PRE, POST, FAIL, STOP = "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"
 CLIPS = ("focus", "tilt", "thinking", "success", "failure", "tired", "session", "focus-left")
 FOCUS_TOOL_END = 6.0
@@ -141,11 +141,10 @@ def simulation(name: str, seed: int) -> list[tuple[Motion, str]]:
                       *tool(3.0, 3.9, "Bash", "retry", failure=True))
             return list(frames_for(frame_times(6.2), events, seed))
         case "tired":
-            # 从连续工作 29:58.5 起播，哈欠播完后快进到慢眨眼的时间点。
+            # 从连续工作 29:58.5 起播，展示一次完整哈欠。
             events = (*tool(-YAWN_AFTER + 1.5, WARMUP_END, "Bash", "warmup"),
                       *tool(0.0, 4.8, "Read", "read"))
-            times = (*frame_times(5.0), *(201.5 + at for at in frame_times(2.6)))
-            return list(frames_for(times, events, seed))
+            return list(frames_for(frame_times(4.9), events, seed))
         case "session":
             # 正常顺序配对所有事件。预热计入连续工作，60 秒画面使用真实的短动作间隔。
             events = (
@@ -234,19 +233,8 @@ def draw_thinking(view: Image.Image, dots: int) -> None:
 
 ACTION_LABELS = {
     "tilt": "歪头", "success": "成功点头", "failure": "失败受惊", "repeat_failure": "波浪嘴",
-    "yawn": "哈欠", "slow_blink": "犯困慢眨眼",
+    "yawn": "哈欠",
 }
-
-
-def guard_slow_blink_entry(frames: list[tuple[Motion, str]]) -> None:
-    """A scheduled slow blink also replaces an ordinary blink already in flight."""
-    lead = math.ceil(0.150 * FPS)  # V3 普通眨眼从闭合到睁开共 150 毫秒
-    for index, (motion, _) in enumerate(frames):
-        if motion.short != "slow_blink" or (index and frames[index - 1][0].short == "slow_blink"):
-            continue
-        for before in range(max(0, index - lead), index):
-            pose, event = frames[before]
-            frames[before] = replace(pose, suppress_auto_blink=True), event
 
 
 def draw_caption(frame: Image.Image, font, index: int, event: str, motion: Motion) -> None:
@@ -277,7 +265,6 @@ class Preview:
         self.settings = Settings(expression="neutral", pinch=False, sway=False,
                                  blink=not still_tail, arms=arms_for("working"))
         self.animator = Animator(self.settings, seed=seed)
-        self.auto_blink_suppressed = False
         self.working = state_pose("working")
         self.still_tail = still_tail
         self.rest_frame = None
@@ -286,27 +273,16 @@ class Preview:
             fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
             self.font = ImageFont.truetype(str(fonts / "msyh.ttc"), 12 * SCALE)
 
-    def motion_pose(self, index: int, motion: Motion):
-        pose = self.working.apply(self.animator.advance(1 / FPS if index else 0.0))
-        natural_eyes = pose.eye_scale
-        # Discard any ordinary blink which overlaps the slow blink or its recovery.
-        guarding = motion.suppress_auto_blink or self.auto_blink_suppressed
-        if guarding and self.animator.blink_start <= self.animator.time:
-            self.animator.reset_blink()
-            natural_eyes = 1.0
-        self.auto_blink_suppressed = motion.suppress_auto_blink
-        eyes = motion.eye_scale if motion.suppress_auto_blink else min(natural_eyes, motion.eye_scale)
-        return replace(pose,
-                       head_y=pose.head_y + motion.head_y - motion.body_stretch * NECK_TO_HIP,
-                       body_scale=pose.body_scale + motion.body_stretch,
-                       head_roll=pose.head_roll + motion.head_roll,
-                       eye_scale=quantize_eye(eyes),
-                       angles={"ahoge": motion.ahoge})
-
     def frame(self, index: int, motion: Motion, event: str) -> Image.Image:
         if self.rest_frame is not None:
             return self.rest_frame
-        pose = self.motion_pose(index, motion)
+        pose = self.working.apply(self.animator.advance(1 / FPS if index else 0.0))
+        pose = replace(pose,
+                       head_y=pose.head_y + motion.head_y - motion.body_stretch * NECK_TO_HIP,
+                       body_scale=pose.body_scale + motion.body_stretch,
+                       head_roll=pose.head_roll + motion.head_roll,
+                       eye_scale=quantize_eye(min(pose.eye_scale, motion.eye_scale)),
+                       angles={"ahoge": motion.ahoge})
         eye_drop = int(motion.eye_drop + 0.5)
         settings = replace(self.settings, expression=face_alias(self.rig, motion.face, eye_drop))
         # Use the head-touch surface path from entry to recovery, including blink frames.
@@ -428,7 +404,6 @@ def main(argv: list[str] | None = None) -> int:
     for clip in (args.clip,) if args.clip else CLIPS:
         name = "session" if clip == "session-mp4" else clip
         motions = simulation(name, args.seed)
-        guard_slow_blink_entry(motions)
         print(f"正在渲染 {name} ({len(motions)} 帧)", flush=True)
         preview = Preview("right" if name == "focus-left" else "left", args.seed,
                           still_tail=name.startswith("focus"), caption=name == "session")

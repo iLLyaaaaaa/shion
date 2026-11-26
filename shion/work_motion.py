@@ -31,10 +31,6 @@ YAWN_AFTER, STOP_GRACE = 30 * 60.0, 5 * 60.0  # 连续工作门槛和可续接�
 YAWN_GAP = (4 * 60.0, 6 * 60.0)    # 两次哈欠之间累计的工作秒数
 YAWN_RISE, YAWN_HOLD, YAWN_FALL = 0.7, 1.0, 0.8  # 沿用 V3 哈欠的上抻节奏
 YAWN_LIFT, YAWN_STRETCH = -8.0, 0.015  # 沿用 V3 哈欠的头部抬升和身体拉伸
-SLOW_BLINK_FRACTION = (0.40, 0.45)  # 两个哈欠之间安排一次犯困慢眨眼
-SLOW_BLINK_CLOSE, SLOW_BLINK_HOLD, SLOW_BLINK_OPEN = 0.4, 0.6, 0.5
-SLOW_BLINK_DROP, SLOW_BLINK_RISE = 6.0, 0.3  # 闭眼时整头额外下沉，睁眼时回到当前姿势
-SLOW_BLINK_RECOVERY = 1.0          # 慢眨眼结束后继续暂停普通眨眼
 SHORT_GAP = (8.0, 15.0)            # 短动作结束到下一次短动作开始的等待范围
 
 _SHORT_LENGTH = {
@@ -43,7 +39,6 @@ _SHORT_LENGTH = {
     "failure": FAILURE_IN + FAILURE_HOLD + FAILURE_OUT,
     "repeat_failure": REPEAT_FAILURE_LENGTH,
     "yawn": YAWN_RISE + YAWN_HOLD + YAWN_FALL,
-    "slow_blink": SLOW_BLINK_CLOSE + SLOW_BLINK_HOLD + SLOW_BLINK_OPEN,
 }
 _TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
 
@@ -64,7 +59,6 @@ class Motion:
     ahoge: float = 0.0
     body_stretch: float = 0.0
     eye_scale: float = 1.0
-    suppress_auto_blink: bool = False
     eye_drop: float = 0.0
     face: Face = Face()
     dots: int = 0
@@ -124,8 +118,6 @@ class WorkMotion:
         self._stopped_at = -math.inf
         self._worked = 0.0
         self._yawn_at = YAWN_AFTER
-        self._slow_blink_at = math.inf
-        self._auto_blink_after = -math.inf
         self._focus_until = -math.inf
         self._focus = _Focus(self._last)
         self._tilt_at = math.inf
@@ -149,7 +141,6 @@ class WorkMotion:
         elif now - self._stopped_at > STOP_GRACE:
             self._worked = 0.0
             self._yawn_at = YAWN_AFTER
-            self._slow_blink_at = math.inf
         if self._focus.active and not self._tools and now >= self._focus_until:
             self._set_focus(False, self._focus_until)
         self._last = now
@@ -159,7 +150,6 @@ class WorkMotion:
 
     def _cancel_short(self, now: float) -> None:
         if self._short is not None:
-            self._end_slow_blink(now)
             self._short_ready_at = now + self._short_gap
             self._short = None
         self._thinking_success = False
@@ -188,16 +178,9 @@ class WorkMotion:
             self._focus = _Focus(at, amount, active)
 
     def _start_short(self, name: str, now: float, *, tilt: float = 0.0) -> None:
-        self._end_slow_blink(now)
         self._short = _Short(name, now, tilt)
         self._short_gap = self._rng.uniform(*SHORT_GAP)
         self._short_ready_at = self._short.end + self._short_gap
-        if name == "slow_blink":
-            self._auto_blink_after = self._short.end + SLOW_BLINK_RECOVERY
-
-    def _end_slow_blink(self, now: float) -> None:
-        if self._short is not None and self._short.name == "slow_blink":
-            self._auto_blink_after = now + SLOW_BLINK_RECOVERY
 
     def event(self, kind: str, *, session: str = "", tool_id: str = "",
               provider: str = "claude_code") -> None:
@@ -265,11 +248,7 @@ class WorkMotion:
         elif self._worked >= self._yawn_at:
             gap = self._rng.uniform(*self._yawn_gap)
             self._yawn_at = self._worked + gap
-            self._slow_blink_at = self._worked + gap * self._rng.uniform(*SLOW_BLINK_FRACTION)
             self._start_short("yawn", now)
-        elif self._worked >= self._slow_blink_at:
-            self._slow_blink_at = math.inf
-            self._start_short("slow_blink", now)
         elif not focus and now >= self._tilt_at:
             amount = self._rng.uniform(*TILT_ANGLE) * self._rng.choice((-1, 1))
             self._start_short("tilt", now, tilt=amount)
@@ -278,14 +257,13 @@ class WorkMotion:
     def sample(self) -> Motion:
         now = self._advance()
         if self._interacting:
-            return Motion(suppress_auto_blink=now < self._auto_blink_after)
+            return Motion()
         amount = self._focus.sample(now)
         focus = self._focus.active or amount > 0.0
         head_y = FOCUS_DROP * amount
         eye_drop = FOCUS_EYE_DROP * amount
         if self._quiet:
-            return Motion(focus=focus, head_y=head_y, eye_drop=eye_drop,
-                          suppress_auto_blink=now < self._auto_blink_after)
+            return Motion(focus=focus, head_y=head_y, eye_drop=eye_drop)
 
         longest = now - min(self._tools.values(), default=now)
         thinking = longest > THINK_AFTER
@@ -322,12 +300,6 @@ class WorkMotion:
                     head_y += YAWN_LIFT * k
                     stretch = YAWN_STRETCH * k
                     face = Face(base="yawn")
-                case "slow_blink":
-                    eyes -= (1.0 - BLINK_CLOSED) * _envelope(
-                        age, SLOW_BLINK_CLOSE, SLOW_BLINK_HOLD, SLOW_BLINK_OPEN)
-                    head_y += SLOW_BLINK_DROP * _envelope(
-                        age, SLOW_BLINK_CLOSE, SLOW_BLINK_HOLD, SLOW_BLINK_RISE)
         return Motion(focus=focus, thinking=thinking, short=short.name if short else None,
                       head_y=head_y, head_roll=roll, ahoge=ahoge, body_stretch=stretch,
-                      eye_scale=eyes, eye_drop=eye_drop, face=face, dots=dots,
-                      suppress_auto_blink=now < self._auto_blink_after)
+                      eye_scale=eyes, eye_drop=eye_drop, face=face, dots=dots)
