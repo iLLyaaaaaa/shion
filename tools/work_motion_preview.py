@@ -26,12 +26,11 @@ if str(ROOT) not in sys.path:
 
 from shion.v3_display import NECK_TO_HIP, arms_for, state_pose, texture_scale
 from shion.v3_prewarm import quantize_eye
+from shion.work_faces import face_alias
 from shion.work_motion import (FOCUS_EXIT, FOCUS_GRACE, THINK_DOT_COUNT, TILT_HOLD, TILT_IN,
                                Face, Motion, WorkMotion, YAWN_AFTER)
 from tools.make_media import HERO_SIZE, SCALE, card, downsample, media_application, pil_image
-from tools.v3_s0_faces import MOUTH_K
 from v3proto.animation import Animator, Settings
-from v3proto.face import brows_image, register_plate_variant
 from v3proto.render import Renderer
 
 FPS = 30
@@ -157,67 +156,6 @@ def simulation(name: str, seed: int) -> list[tuple[Motion, str]]:
             return list(frames_for(frame_times(60.0), events, seed, session=True))
         case _:
             raise ValueError(name)
-
-
-def centered(image: Image.Image, x: float, y: float) -> tuple[Image.Image, tuple[int, int]]:
-    return image, (round(x - image.width / 2), round(y - image.height / 2))
-
-
-def region_box(region) -> tuple[int, int, int, int]:
-    xs, ys = zip(*region)
-    return min(xs), min(ys), max(xs), max(ys)
-
-
-def feature(rig, name: str, scale: float) -> Image.Image:
-    with Image.open(rig.path.parent / "parts" / f"{name}.png") as asset:
-        image = asset.convert("RGBA")
-    return image.resize((round(image.width * scale), round(image.height * scale)), Image.Resampling.LANCZOS)
-
-
-def face_alias(rig, face: Face, eye_drop: int) -> str:
-    """在内存替换嘴、调整眼部件位置，继续使用 V3 底板和刘海遮罩。"""
-    if face.base != "neutral":
-        eye_drop = 0
-    if face.mouth is None and not eye_drop:
-        return face.base
-    alias = f"preview_{face.base}_{face.mouth}_{eye_drop}"
-    if alias in rig.faces:
-        return alias
-
-    parts = rig.data["expression_sources"].get(face.base, rig.data["expression_sources"]["neutral"])
-    regions = parts["regions"]
-    old_mouth = f"expr_{face.base}_mouth"
-    mouth = rig.parts[old_mouth]
-    combined = Image.new("RGBA", rig.size)
-    if face.mouth is None:
-        combined.alpha_composite(rig.images[old_mouth], (mouth["x"], mouth["y"]))
-    else:
-        x0, y0, x1, y1 = region_box(regions["mouth"])
-        combined.alpha_composite(*centered(feature(rig, f"mouth_{face.mouth}", MOUTH_K),
-                                            (x0 + x1) / 2, (y0 + y1) / 2))
-    if face.mouth is not None:
-        brows = brows_image(rig, face.base)
-        if brows:
-            combined.alpha_composite(*brows)
-    bounds = combined.getbbox()
-    for role in ("eye_l", "eye_r", "mouth"):
-        original = f"expr_{face.base}_{role}"
-        key = f"expr_{alias}_{role}"
-        part = dict(rig.parts[original], variant=alias)
-        if role == "mouth":
-            image = combined.crop(bounds)
-            part.update(x=bounds[0], y=bounds[1], size=list(image.size))
-        else:
-            image = rig.images[original]
-            part["y"] += eye_drop
-            bx, by = part["blink_pivot"]
-            part["blink_pivot"] = [bx, by + eye_drop]
-        rig.parts[key] = part
-        rig.images[key] = image
-        rig.order.append(key)
-    rig.faces += (alias,)
-    register_plate_variant(rig, alias, face.base)
-    return alias
 
 
 def draw_thinking(view: Image.Image, dots: int) -> None:

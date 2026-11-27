@@ -45,6 +45,7 @@ from shion.scheduler_gui import SchedulerGUI
 from shion.usage_service import UsageService
 from shion.weekly import WorkTimer, count as weekly_count, report as weekly_report, week_start
 from shion.weekly_ui import WeeklyWindow
+from shion.work_motion import WorkMotion
 from shion.limits import Limits, clean_last
 from shion.v3_display import pick_screen_rect
 from shion.task_board import BoardInputs, TaskBoard
@@ -121,6 +122,8 @@ class PetController(QObject):
         self._weekly_started = False
         self._lift_hint_at = -1e9  # 上次说“捏着脸往上提”的窗口单调时间
         self._work_timer = WorkTimer()
+        self._work_motion: Optional[WorkMotion] = None
+        self._work_waiting: set[str] = set()  # 已告诉小动作调度器“授权挂起”的会话
         self.limits = Limits(state.save.stamina_announced)
         self._seven_saved_at = 0.0  # 上次因 7 天额度最后已知值写盘的时间
         self.usage = UsageService(scheduler.path.parent)
@@ -223,6 +226,7 @@ class PetController(QObject):
         )
         self.window.set_calm(calm)
         self.window.set_activity(self.state.save.activity_level)
+        self._sync_work_motion(now)
         self._sync_checkpoint_display()
         if self._tray is not None:
             tooltip = self.tray_tooltip()
@@ -782,6 +786,60 @@ class PetController(QObject):
         self.sync()
         self._try_time_speech()
 
+    # ------------------------------------------------------------ 工作小动作
+    def _sync_work_motion(self, now: datetime) -> None:
+        """按开关建立 / 撤掉调度器；状态机里已经不算工作的会话（过期、中断、关联动）也让它停下。"""
+        if not self.state.save.work_motion:
+            if self._work_motion is not None:
+                self._work_motion = None
+                self._work_waiting = set()
+                self.window.set_work_motion(None)
+            return
+        level = self.state.save.activity_level
+        if self._work_motion is None:
+            self._work_motion = WorkMotion(self.window.monotonic_time, activity=level)
+            self._work_waiting = set()
+            self.window.set_work_motion(self._work_motion)
+        self._work_motion.set_activity(level)
+        for session in self._work_motion.sessions.difference(self.state.working_sessions(now)):
+            self._work_motion.event("Stop", session=session)
+
+    def set_work_motion_enabled(self, enabled: bool) -> None:
+        self.state.save.work_motion = bool(enabled)
+        self.scheduler.mark_dirty(self._now())
+        self.sync()
+
+    def _feed_work_motion(self, etype: str, detail: Optional[str], session: Optional[str],
+                          tool_id: Optional[str]) -> Optional[str]:
+        """CC 事件喂给调度器；返回它因此开始的短动作名。"""
+        motion = self._work_motion
+        if motion is None:
+            return None
+        self._sync_work_waiting()  # CC 里答过授权时，结束事件可能比下一个 tick 先到
+        if etype == "working" and tool_id:
+            kind = "PreToolUse"
+        elif etype == "tool_done":
+            kind = "PostToolUse"
+        elif etype == "tool_error":
+            kind = "PostToolUseFailure"
+        elif (etype in ("stop", "work_stopped", "pause_timeout", "plan_ready")
+              or (etype == "notification" and detail == "idle_prompt")):
+            kind = "Stop"
+        else:
+            return None
+        return motion.event(kind, session=session or "", tool_id=tool_id or "")
+
+    def _sync_work_waiting(self) -> None:
+        motion = self._work_motion
+        if motion is None:
+            return
+        waiting = {r.session for r in self.hub.permissions.pending() if r.session}
+        for session in waiting - self._work_waiting:
+            motion.set_waiting(session, True)
+        for session in self._work_waiting - waiting:
+            motion.set_waiting(session, False)
+        self._work_waiting = waiting
+
     def set_activity(self, level: str) -> None:
         if level not in ACTIVITY_LEVELS:
             return
@@ -815,6 +873,7 @@ class PetController(QObject):
     def _pet_windows(self):
         return (self.window, self.bubble, self.overlay, self._crumbs,
                 self.window._pause_badge, self.window._fps_overlay, self.window._sleep_z,
+                self.window._work_dots,
                 self._checkpoint, self._task_chips)
 
     def _dialog_windows(self):
@@ -980,6 +1039,7 @@ class PetController(QObject):
                 self.usage.request()
                 self._poll_usage(now)
         if etype == "pause_timeout":
+            self._feed_work_motion(etype, detail, session, tool_id)
             self._interrupt_waiting.discard(session)
             self._mark_end_pending(session)
             self._remember_ended(session)
@@ -990,6 +1050,7 @@ class PetController(QObject):
             return
         if etype == "work_stopped":
             # hook 在检查点拿到了 stop（等满上限或立即中断）：这个会话的这一轮结束了，不算完成任务
+            self._feed_work_motion(etype, detail, session, tool_id)
             self._mark_end_pending(session)
             self._remember_ended(session)
             self.state.end_session(session)
@@ -1003,6 +1064,7 @@ class PetController(QObject):
             return
         if etype == "tool_error" and session in self._interrupted:
             etype, detail = "tool_done", None  # 被“立即中断”结束的工具：本来就会失败，不说“出错了”
+        short = self._feed_work_motion(etype, detail, session, tool_id)
         if etype == "stop" and ended_by_shion:
             # 诗音结束的这一轮（CC 随后照常发 Stop）：和 work_stopped 一样，不加任务数、不 done、不说完成、不催
             self._end_pending.discard(session or "")
@@ -1039,7 +1101,11 @@ class PetController(QObject):
         ui = self.lines.ui
         entry = make_entry(etype, detail, now)
         self.activity.add(entry)
-        reactions = self.state.claude_event(etype, detail, now, session, tool_id)
+        # 小动作演了失败反应就不再晕头；冷却内只换嘴型，也不说“出错了”。没接管时照旧
+        reactions = self.state.claude_event(etype, detail, now, session, tool_id,
+                                            dizzy=short not in ("failure", "repeat_failure"))
+        if short == "repeat_failure":
+            reactions = [r for r in reactions if r.key != "tool_error"]
         if not private:
             if etype == "prompt":
                 self.task_board.note_cc_prompt(session, meta.get("prompt_head") or "")
@@ -1507,6 +1573,7 @@ class PetController(QObject):
         """把排队中的授权请求显示出来：一次一条，按到达顺序；没人轮询的过期请求清掉。"""
         queue = self.hub.permissions
         queue.expire()
+        self._sync_work_waiting()
         pending = queue.pending()
         if self.state.stamina_level:
             self.sync()  # A permission panel must stand up immediately, including on a quota event.
@@ -1541,7 +1608,10 @@ class PetController(QObject):
 
     def _on_permission_decided(self, rid: str, allow: bool) -> None:
         """用户点了面板上的按钮——这是 allow/deny 唯一的来源。"""
+        session = next((r.session for r in self.hub.permissions.pending() if r.id == rid), None)
         if self.hub.permissions.decide(rid, allow):
+            if not allow and session and self._work_motion is not None:
+                self._work_motion.drop_latest(session)  # 否决后 CC 不会再发这个工具的结束事件
             weekly_count(self.state.save.weekly_stats, self._now(), "approvals" if allow else "denials")
             self.scheduler.mark_dirty(self._now())
             log.info("授权决定：%s", "同意" if allow else "否决")

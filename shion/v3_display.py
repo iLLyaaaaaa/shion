@@ -308,6 +308,7 @@ class StateMotion:
         self.next_event = math.inf
         self.event_at = -math.inf
         self.chew_until = -math.inf
+        self.working_nod = True  # 工作小动作在演时关掉周期点头
 
     def _interval(self, state: str):
         return {"working": WORKING_NOD_INTERVAL, "yawn": YAWN_INTERVAL}.get(state)
@@ -336,7 +337,7 @@ class StateMotion:
             self.next_event += self.rng.uniform(*self._interval(state))
         out = REST_POSE
         elapsed = now - self.event_at
-        if state == "working":
+        if state == "working" and self.working_nod:
             out = StatePose(head_y=WORKING_NOD_DEPTH * _bump(elapsed / WORKING_NOD_DURATION))
         elif state == "yawn" and 0 <= elapsed < self._episode_length():
             if elapsed < YAWN_RISE:
@@ -360,7 +361,7 @@ class StateMotion:
         """此刻有周期动作在动（用来临时提到 30 FPS）。"""
         if state == "dizzy" or self.chewing(now):
             return True
-        if state in ("working", "yawn"):
+        if state == "yawn" or (state == "working" and self.working_nod):
             elapsed = now - self.event_at
             return (0 <= elapsed < self._episode_length()) or 0 <= self.next_event - now <= 0.07
         return False

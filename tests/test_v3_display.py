@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 
+from shion.work_faces import ALIAS_PREFIX
 from shion.pet_window import MARGIN_BOTTOM, MARGIN_TOP, PROP_STATES, SEQUENCE_GROUPS, STATES
 from shion.v3_display import (STATE_EXPRESSIONS, V2_FOOT_GAP_RATIO, V2_VISIBLE_RATIO, expression_for,
                               logical_scale, texture_scale)
@@ -349,7 +350,8 @@ def test_prewarm_builds_reaction_face_patches_so_first_pinch_does_not_stall(qapp
     for expression in set(STATE_EXPRESSIONS.values()):
         assert (expression, 1.0, True) in cache
     for face in w._v3_rig.faces:
-        assert (face, 1.0, False) in cache
+        if not face.startswith(ALIAS_PREFIX):  # 工作小动作的派生表情不会当反应脸
+            assert (face, 1.0, False) in cache
     w.close()
 
 

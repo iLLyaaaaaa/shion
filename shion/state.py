@@ -294,6 +294,7 @@ class SaveData:
 
     weekly_stats: dict = field(default_factory=dict)
     usage_enabled: bool = True
+    work_motion: bool = True  # 工作时的小动作（只由 Claude Code 驱动）
     task_budget_default: int | None = None
     session_budgets: dict[str, SessionBudget] = field(default_factory=dict)
     daily_budget_default: int | None = None
@@ -308,6 +309,7 @@ class SaveData:
             "seven_day_last": clean_last(self.seven_day_last),
             "weekly_stats": clean_stats(self.weekly_stats),
             "usage_enabled": self.usage_enabled,
+            "work_motion": self.work_motion,
             "task_budget_default": self.task_budget_default,
             "daily_budget_default": self.daily_budget_default,
             "daily_budget": self.daily_budget.to_dict() if self.daily_budget else None,
@@ -354,6 +356,7 @@ class SaveData:
             return d
         d.weekly_stats = clean_stats(raw.get("weekly_stats"))
         d.usage_enabled = _bool(raw.get("usage_enabled"), True)
+        d.work_motion = _bool(raw.get("work_motion"), True)
         default = raw.get("task_budget_default")
         d.task_budget_default = default if valid_budget(default) else None
         d.session_budgets = _session_budgets(raw.get("session_budgets"))
@@ -893,10 +896,12 @@ class PetState:
         return items
 
     def claude_event(self, etype: str, detail: Optional[str], now: datetime,
-                     session: Optional[str] = None, tool_id: Optional[str] = None) -> list[Reaction]:
+                     session: Optional[str] = None, tool_id: Optional[str] = None, *,
+                     dizzy: bool = True) -> list[Reaction]:
         """处理本地 HTTP 服务转来的事件。未知类型直接忽略。
 
         session：CC 的 session_id（旧 hook 没有，用 ""）；tool_id：PreToolUse 与 PostToolUse 配对用的 tool_use_id。
+        dizzy=False：tool_error 不切到晕头（工作小动作的失败反应接管了）。
         """
         if etype not in ("session_start", "prompt", "working", "tool_done", "stop", "notification", "react",
                          "tool_error", "plan_ready"):
@@ -936,7 +941,8 @@ class PetState:
             reactions.append(_say("claude_done"))
         elif etype == "tool_error":
             self._poke_count, self._last_poke = 0, None
-            self._temp = ("dizzy", now + self.config.tool_error_for)
+            if dizzy:
+                self._temp = ("dizzy", now + self.config.tool_error_for)
             reactions.append(_say("tool_error"))
         elif etype == "notification":
             if detail == "idle_prompt":

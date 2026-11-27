@@ -1,4 +1,4 @@
-"""Claude Code 工作小动作的离线调度器。输入为单调时钟和 hook 元数据。"""
+"""Claude Code 工作小动作的调度器。输入为单调时钟和 hook 元数据。"""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -115,6 +115,7 @@ class WorkMotion:
         self._interacting = False
         self._sessions: set[str] = set()
         self._tools: dict[tuple[str, str], float] = {}
+        self._waiting: set[str] = set()  # 授权挂起中的会话：它的工具不算在跑
         self._stopped_at = -math.inf
         self._worked = 0.0
         self._yawn_at = YAWN_AFTER
@@ -129,6 +130,19 @@ class WorkMotion:
         self._thinking_success = False
 
     @property
+    def sessions(self) -> frozenset[str]:
+        return frozenset(self._sessions)
+
+    @property
+    def active(self) -> bool:
+        """有 Claude Code 会话在工作。"""
+        return bool(self._sessions)
+
+    def _running(self) -> list[float]:
+        """正在跑的工具的起点；授权挂起的会话不算。"""
+        return [at for (session, _), at in self._tools.items() if session not in self._waiting]
+
+    @property
     def worked_seconds(self) -> float:
         return self._worked
 
@@ -141,7 +155,7 @@ class WorkMotion:
         elif now - self._stopped_at > STOP_GRACE:
             self._worked = 0.0
             self._yawn_at = YAWN_AFTER
-        if self._focus.active and not self._tools and now >= self._focus_until:
+        if self._focus.active and not self._running() and now >= self._focus_until:
             self._set_focus(False, self._focus_until)
         self._last = now
         if self._short is not None and now >= self._short.end:
@@ -169,7 +183,7 @@ class WorkMotion:
         if active:
             self._cancel_short(now)
             self._focus = _Focus(now)
-        elif self._tools or now < self._focus_until:
+        elif self._running() or now < self._focus_until:
             self._set_focus(True, now)
 
     def _set_focus(self, active: bool, at: float) -> None:
@@ -177,23 +191,62 @@ class WorkMotion:
             amount = self._focus.sample(at)
             self._focus = _Focus(at, amount, active)
 
+    def _linger(self, now: float) -> None:
+        """刚有工具活动：专注再保持 FOCUS_GRACE，之后重新排歪头。"""
+        self._focus_until = now + FOCUS_GRACE
+        if not self._interacting:
+            self._set_focus(True, now)
+        self._tilt_at = self._focus_until + FOCUS_EXIT + self._rng.uniform(*TILT_WAIT)
+
+    def set_waiting(self, session: str, waiting: bool) -> None:
+        """会话的授权请求挂起 / 结束。结束时它没做完的工具从现在重新计时。"""
+        now = self._advance()
+        if waiting == (session in self._waiting):
+            return
+        running = bool(self._running())
+        if waiting:
+            self._waiting.add(session)
+        else:
+            self._waiting.discard(session)
+        mine = [key for key in self._tools if key[0] == session]
+        if waiting:
+            if running and not self._running():
+                self._linger(now)
+        elif mine:
+            for key in mine:
+                self._tools[key] = now
+            self._linger(now)
+
+    def drop_latest(self, session: str) -> None:
+        """授权被否决：CC 不会再为这个工具发结束事件。删掉该会话最晚开始的那个，不触发短动作。"""
+        now = self._advance()
+        mine = [key for key in self._tools if key[0] == session]
+        if not mine:
+            return
+        running = bool(self._running())
+        del self._tools[max(reversed(mine), key=self._tools.__getitem__)]
+        if running and not self._running():
+            self._linger(now)
+
     def _start_short(self, name: str, now: float, *, tilt: float = 0.0) -> None:
         self._short = _Short(name, now, tilt)
         self._short_gap = self._rng.uniform(*SHORT_GAP)
         self._short_ready_at = self._short.end + self._short_gap
 
     def event(self, kind: str, *, session: str = "", tool_id: str = "",
-              provider: str = "claude_code") -> None:
+              provider: str = "claude_code") -> str | None:
+        """登记一个 hook 事件；返回这次因它立即开始的短动作名（没有就是 None）。"""
         if provider != "claude_code" or kind not in (*_TOOL_EVENTS, "Stop"):
-            return
+            return None
         now = self._advance()
         if kind == "Stop":
             if session not in self._sessions:
-                return
-            had_tools = bool(self._tools)
+                return None
+            had_tools = bool(self._running())
             self._sessions.remove(session)
+            self._waiting.discard(session)
             self._tools = {key: at for key, at in self._tools.items() if key[0] != session}
-            if had_tools and not self._tools:
+            if had_tools and not self._running():
                 self._focus_until = now
                 self._set_focus(False, now)
             if not self._sessions:
@@ -202,32 +255,31 @@ class WorkMotion:
                     self._focus_until = now
                     self._set_focus(False, now)
                 self._cancel_short(now)
-            return
+            return None
 
         key = (session, tool_id)
         if kind == "PreToolUse":
             if key in self._tools:
-                return
+                return None
             self._sessions.add(session)
             self._tools[key] = now
         else:
             started = self._tools.pop(key, None)
             if started is None:
-                return
-        self._focus_until = now + FOCUS_GRACE
-        if not self._interacting:
-            self._set_focus(True, now)
-        self._tilt_at = self._focus_until + FOCUS_EXIT + self._rng.uniform(*TILT_WAIT)
+                return None
+        self._linger(now)
         if kind == "PreToolUse" or self._quiet or self._interacting:
-            return
+            return None
 
         if kind == "PostToolUseFailure":
             self._thinking_success = False
             if now >= self._failure_at + FAILURE_COOLDOWN:
                 self._failure_at = now
-                self._start_short("failure", now)
+                name = "failure"
             else:
-                self._start_short("repeat_failure", now)
+                name = "repeat_failure"
+            self._start_short(name, now)
+            return name
         elif now >= self._success_at + SUCCESS_COOLDOWN:
             duration = now - started
             if duration > SUCCESS_LONG or self._rng.random() < SUCCESS_CHANCE:
@@ -235,8 +287,10 @@ class WorkMotion:
                     self._thinking_success = False
                     self._success_at = now
                     self._start_short("success", now)
+                    return "success"
                 elif duration > THINK_AFTER:
                     self._thinking_success = True
+        return None
 
     def _choose_short(self, now: float, focus: bool) -> None:
         if not self._sessions or now < self._short_ready_at:
@@ -265,7 +319,7 @@ class WorkMotion:
         if self._quiet:
             return Motion(focus=focus, head_y=head_y, eye_drop=eye_drop)
 
-        longest = now - min(self._tools.values(), default=now)
+        longest = now - min(self._running(), default=now)
         thinking = longest > THINK_AFTER
         roll, ahoge, stretch, eyes, dots = 0.0, 0.0, 0.0, 1.0, 0
         face = Face()

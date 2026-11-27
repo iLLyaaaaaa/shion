@@ -95,6 +95,7 @@ class PetWindow(QWidget):
         self._clock = clock
         self._fps_overlay = None
         self._sleep_z = None
+        self._work_dots = None  # 思考气泡小窗（V3 窗口按需创建）
         self._pause_badge = None  # 暂停文字标签，第一次要显示时才建
         self._height = height
         self._pixel_ratio = pixel_ratio
@@ -492,6 +493,9 @@ class PetWindow(QWidget):
     # ---- 原地动作 ----
     def set_calm(self, calm: bool) -> None:
         self._animator.calm = calm
+
+    def set_work_motion(self, motion) -> None:
+        """工作小动作调度器（None = 关闭）；由 V3PetWindow 实现画面叠加。"""
 
     def set_activity(self, level: str) -> None:
         self._animator.activity_level = level

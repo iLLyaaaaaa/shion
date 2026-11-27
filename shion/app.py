@@ -249,6 +249,11 @@ def render_pet_snapshot(win: PetWindow, scale: int = 1) -> QImage:
         painter = QPainter(img)
         win._sleep_z.draw(painter, QPointF(win.mapFromGlobal(sleep_z_anchor(win, win._sleep_z.state))))
         painter.end()
+    if win._work_dots is not None and win._work_dots.dots:
+        painter = QPainter(img)
+        painter.translate(QPointF(win.mapFromGlobal(win._work_dots.pos())))
+        win._work_dots.draw(painter)
+        painter.end()
     return img
 
 
@@ -340,6 +345,44 @@ def apply_snapshot_gesture(win, gesture: str, at: float) -> None:
         raise ValueError(f"未知手势：{gesture}")
 
 
+# 工作小动作截图：(PreToolUse 之后的事件, 取帧时刻)。事件为 (时刻, 类型)
+WORK_SNAPSHOTS = {
+    "focus": ((), 2.0),
+    "thinking": ((), 20.95),                              # 三个点全亮
+    "success": (((6.0, "PostToolUse"),), 6.3),
+    "failure": (((1.2, "PostToolUseFailure"),), 1.7),
+    "tilt": (((1.2, "PostToolUse"),), None),              # 取歪头停留段
+}
+
+
+def apply_snapshot_work_motion(scene, name: str) -> None:
+    """用假时钟给窗口挂一个小动作调度器，推进到指定动作的那一帧。"""
+    from shion.work_motion import TILT_HOLD, TILT_IN, WorkMotion
+    win, t = scene.win, scene.time
+    motion = WorkMotion(win.monotonic_time, seed=42)
+    win.set_work_motion(motion)
+    events, target = WORK_SNAPSHOTS[name]
+    motion.event("PreToolUse", tool_id="a")
+    start, pending, found = t[0], list(events), None
+    step = 0
+    while True:
+        step += 1
+        elapsed = step * 0.05
+        while pending and pending[0][0] <= elapsed + 1e-9:
+            motion.event(pending.pop(0)[1], tool_id="a")
+        t[0] = start + elapsed
+        win.advance_to(t[0])
+        if target is None:
+            if found is None and win._v3_work_sample.short == "tilt":
+                found = elapsed
+            if found is not None and elapsed >= found + TILT_IN + TILT_HOLD / 2:
+                return
+            if elapsed > 30:
+                raise RuntimeError("30 秒内没有出现歪头")
+        elif elapsed >= target - 1e-9:
+            return
+
+
 def render_snapshot(*args, **kwargs) -> QImage:
     """离屏渲染一帧并返回 QImage（参数见 _render_snapshot）。V3 的预热在当前线程里做完，截图才确定。"""
     import shion.v3_window as v3_window
@@ -370,6 +413,7 @@ def _render_snapshot(
     chips: str | None = None,
     chips_side: str | None = None,
     chips_overlays: str | None = None,
+    work_motion: str | None = None,
 ) -> QImage:
     """离屏渲染一帧并返回 QImage。不显示窗口，不做单实例检查。
 
@@ -381,6 +425,8 @@ def _render_snapshot(
     """
     # 不强制 offscreen：offscreen 平台没有任何字体，中文会变成方块；
     # 原生平台不显示窗口也能渲染（测试里可用环境变量 QT_QPA_PLATFORM 覆盖）
+    if work_motion:
+        state = "working"
     scene = SnapshotScene(from_state or state, height, activity, side=side)
     t, win = scene.time, scene.win
     if from_state:
@@ -405,6 +451,8 @@ def _render_snapshot(
             return render_task_chips_demo(scene, lang, chips_side, chips_overlays, bubble, badge, at)
         finally:
             scene.close()
+    if work_motion:
+        apply_snapshot_work_motion(scene, work_motion)
     t[0] += at
     win.advance_to(t[0])
     img = scene.render()
@@ -558,10 +606,11 @@ def snapshot(
     activity: str = "normal", nod: bool = False,
     gesture: str | None = None, side: str | None = None,
     chips: str | None = None, chips_side: str | None = None, chips_overlays: str | None = None,
+    work_motion: str | None = None,
 ) -> int:
     """原单帧 PNG 入口；参数、保存格式和终端输出保持不变。"""
     img = render_snapshot(state, bubble, at, squash, lang, from_state, jump, badge, height, activity,
-                          nod, gesture, side, chips, chips_side, chips_overlays)
+                          nod, gesture, side, chips, chips_side, chips_overlays, work_motion)
 
     ok = img.save(out, "PNG")
     if not ok:

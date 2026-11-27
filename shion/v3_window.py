@@ -26,10 +26,14 @@ from shion.pet_window import (DRAG_THRESHOLD, MARGIN_BOTTOM, MARGIN_TOP, MARGIN_
                               PetWindow)
 from shion.v3_display import (REST_POSE, STATE_EXPRESSIONS, arms_for, V2_FOOT_GAP_RATIO, StateMotion,
                               desired_side, draw_key, expression_for, frame_interval, hair_moving,
+                              NECK_TO_HIP,
                               logical_scale, state_pose)
 from shion import v3_scene
 from shion.v3_layers import SwayEnvelope, affine_ok, render_affine
 from shion.v3_prewarm import BLINK_LEVELS, Prewarmer, quantize_eye
+from shion.work_faces import (ALIAS_PREFIX, EYE_DROP, WORK_FACES, alias_name, face_alias,
+                              register_work_faces)
+from shion.work_motion import Motion, WorkMotion
 from shion.v3_scene_view import SceneImages, SceneOverlay, V3SleepZ, local_origin
 
 RENDERER_CACHE = 2  # 每侧最多两份（换屏 DPR 来回不重建）
@@ -72,6 +76,7 @@ def load_rig(side: str):
     rig.v3_visible = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
     rig.v3_foot = (float(hips), float(ys.max()) + 1)
     rig.v3_side = side
+    register_work_faces(rig)
     return rig
 
 
@@ -187,6 +192,9 @@ class V3PetWindow(PetWindow):
         # 状态姿态（S6）：静态部分缓动；周期动作（点头/哈欠/画圈/咀嚼）直接叠加；
         # 换状态时把上一状态的周期动作余量交给 carry 衰减掉，不跳。
         self._v3_motion = StateMotion()
+        self._v3_work: WorkMotion | None = None  # 工作小动作（controller 交进来；只由 Claude Code 事件驱动）
+        self._v3_work_sample = Motion()
+        self._v3_base_expression = None  # 叠加小动作表情之前的表情
         self._v3_pose_static = None
         self._v3_pose_dynamic = REST_POSE
         self._v3_pose_carry = REST_POSE
@@ -271,8 +279,15 @@ class V3PetWindow(PetWindow):
             prewarmer.request(expression)
         for expression in dict.fromkeys(STATE_EXPRESSIONS.values()):
             prewarmer.request_cheek(expression)
+        # 工作小动作的表情：常驻的专注脸备齐眨眼各档；其余先备睁眼和最闭档
+        # （全备会超过头部帧缓存上限，眨眼途中缺的档由 request_blinks 补）
+        for index, (face, drop) in enumerate(WORK_FACES):
+            levels = BLINK_LEVELS if index == 0 else (1.0, BLINK_LEVELS[0])
+            prewarmer.request(alias_name(face, drop), levels)
         if renderer.head_surface.cheek.config:
-            prewarmer.request_reactions(dict.fromkeys(STATE_EXPRESSIONS.values()), renderer.rig.faces)
+            # 工作小动作的派生表情不会当反应脸用
+            prewarmer.request_reactions(dict.fromkeys(STATE_EXPRESSIONS.values()),
+                                        [face for face in renderer.rig.faces if not face.startswith(ALIAS_PREFIX)])
         same = [k for k in self._v3_renderers if k[0] == key[0]]
         while len(same) > RENDERER_CACHE:  # 每侧最多两份（两种尺寸/DPR）；另一侧靠闲置释放
             old = same.pop(0)
@@ -460,11 +475,15 @@ class V3PetWindow(PetWindow):
         self._timer.stop()
         if self._v3_scene_overlay is not None:
             self._v3_scene_overlay.hide()
+        if self._work_dots is not None:
+            self._work_dots.hide()
         super().hideEvent(e)
 
     def moveEvent(self, e) -> None:
         super().moveEvent(e)
         self._v3_scene_follow()
+        if self._work_dots is not None and self._work_dots.isVisible():
+            self._place_work_dots()
 
     @property
     def v3_texture_scale(self) -> float:
@@ -503,6 +522,8 @@ class V3PetWindow(PetWindow):
             overlay.hide()
             overlay.deleteLater()
             self._v3_scene_overlay = None
+        if getattr(self, "_work_dots", None) is not None:
+            self._work_dots.hide()
         super().closeEvent(e)
 
     def _without_v2_breath(self, f):
@@ -547,9 +568,10 @@ class V3PetWindow(PetWindow):
         f = self._without_v2_breath(f)
         shown = max(f.layers, key=lambda item: item[1])[0] if f.layers else f.sprite
         expression = expression_for(shown, self.sprite_name)
-        if expression != self._v3_settings.expression or self.sprite_name != self._v3_mask_state:
+        if expression != self._v3_base_expression or self.sprite_name != self._v3_mask_state:
             self._v3_mask_force = True
             self._v3_mask_state = self.sprite_name
+        self._v3_base_expression = expression
         self._v3_settings.expression = expression
         dt = 0.0 if self._v3_clock is None else min(MAX_DT, max(0.0, now - self._v3_clock))
         self._v3_clock = now
@@ -564,6 +586,8 @@ class V3PetWindow(PetWindow):
             pose.root_offset = (0.0, 0.0)  # 窗口自己在动；root_roll / 身体 / 手臂照常
         raw = pose  # 叠加状态姿态之前的原始姿态：scene 的呼吸、敲头、摸头从这里取
         pose, posing = self._v3_state_pose(pose, now, dt)
+        pose, expression, work_moving, dots = self._v3_apply_work(pose, expression)
+        posing = posing or work_moving
         scene_sig = self._v3_scene_update(now, f, raw)
         scene_w = self._v3_scene_w
         self._v3_side_step(now)
@@ -600,6 +624,7 @@ class V3PetWindow(PetWindow):
         key = draw_key(expression, pose, self.v3_texture_scale, frame_key, self._v3_settings.arms)
         self._sync_sleep_z(now, f)
         self._frame = f
+        self._sync_work_dots(0 if scene_w > 0.0 else dots)
         self._v3_pose = pose
         scene_same = scene_sig is not None and scene_sig == self._v3_scene_sig
         self._v3_scene_sig = scene_sig
@@ -831,6 +856,8 @@ class V3PetWindow(PetWindow):
     def _v3_state_pose(self, pose, now: float, dt: float):
         """叠加状态姿态；返回 (新 pose, 是否还在动)。互动期间整体淡出，结束后淡回。"""
         self._animator.whole_nod = False  # 工作点头由 V3 只动头来做，V2 不再整图点头
+        # 有 CC 会话时由小动作接管；只有 Codex / 聊天在工作时照旧点头
+        self._v3_motion.working_nod = not (self._v3_work is not None and self._v3_work.active)
         state = self.sprite_name
         static = state_pose(state)
         if v3_scene.scene_for(state, self._v3_scenes) is not None:
@@ -859,6 +886,62 @@ class V3PetWindow(PetWindow):
         moving = (current != static or self._v3_pose_carry != REST_POSE
                   or w != target_w or motion.busy(state, now))
         return offset.apply(pose), moving
+
+    # ---- 工作小动作 ----
+    def set_work_motion(self, motion: WorkMotion | None) -> None:
+        self._v3_work = motion
+        self._v3_work_sample = Motion()
+        if motion is None:
+            self._v3_motion.working_nod = True
+            self._sync_work_dots(0)
+
+    def _v3_apply_work(self, pose, expression: str):
+        """采样小动作；只在显示 working 时叠加（别的状态也照常采样，让它继续计时）。
+        返回 (pose, 表情, 是否在动, 思考点数)。"""
+        work = self._v3_work
+        if work is None:
+            return pose, expression, False, 0
+        work.set_interacting(self._v3_busy())
+        motion = work.sample()
+        previous, self._v3_work_sample = self._v3_work_sample, motion
+        if self.sprite_name != "working" or pose.reaction_face is not None:
+            return pose, expression, False, 0
+        angles = dict(pose.angles)
+        if motion.ahoge:
+            angles["ahoge"] = angles.get("ahoge", 0.0) + motion.ahoge
+        pose = replace(pose,
+                       head_y=pose.head_y + motion.head_y - motion.body_stretch * NECK_TO_HIP,
+                       body_scale=pose.body_scale + motion.body_stretch,
+                       head_roll=pose.head_roll + motion.head_roll,
+                       eye_scale=min(pose.eye_scale, motion.eye_scale),
+                       angles=angles)
+        # 过渡中间的 1 像素下移不单独做表情：凑到 0 或终点，免得多合成一套帧
+        eye_drop = EYE_DROP if int(motion.eye_drop + 0.5) >= EYE_DROP else 0
+        if eye_drop or motion.face != Motion().face:
+            expression = face_alias(self._v3_rig, motion.face, eye_drop)
+            self._v3_settings.expression = expression
+        return pose, expression, motion != previous, motion.dots
+
+    def _sync_work_dots(self, dots: int) -> None:
+        overlay = self._work_dots
+        if overlay is None:
+            if not dots:
+                return
+            from shion.work_overlay import ThinkingDots
+            from shion.windowing import set_topmost
+            overlay = self._work_dots = ThinkingDots(self)
+            set_topmost(overlay, bool(self.windowFlags() & Qt.WindowStaysOnTopHint))
+        if dots:
+            self._place_work_dots()
+        overlay.show_dots(dots)
+
+    def _place_work_dots(self) -> None:
+        from shion.work_overlay import BASE_FIGURE
+        rig = self._v3_rig
+        figure = (rig.v3_foot[1] - rig.v3_visible[1]) * self._v3_scale
+        anchor = self.head_anchor()
+        top = QPoint(anchor.x(), anchor.y() - round(self._sh * 0.04))
+        self._work_dots.place(top, figure / BASE_FIGURE, self._v3_side == "right")
 
     def start_chewing(self, seconds: float) -> None:
         """喂零食：点头咀嚼 seconds 秒。"""

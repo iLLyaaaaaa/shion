@@ -1,0 +1,297 @@
+"""工作小动作接入真窗口和控制器。离屏 + 假时钟。"""
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+
+import shion.v3_window as v3_window
+from shion import state as S
+from shion.v3_prewarm import BLINK_LEVELS, InlineExecutor
+from shion.work_faces import MOUTH_K, MOUTH_NAMES, WORK_FACES, alias_name
+from shion.work_motion import FOCUS_DROP, THINK_AFTER, Motion
+from tests.test_controller import Env, qapp  # noqa: F401  复用假环境
+from tools import v3_bundle_files, v3_s0_faces
+
+
+@pytest.fixture
+def env(qapp, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(v3_window, "PREWARM_EXECUTOR", InlineExecutor())
+    e = Env(tmp_path)
+    e.ctl.sync()
+    yield e
+    e.close()
+
+
+def send(env, etype, tool_id="a", session="s", detail=None):
+    meta = {"session": session}
+    if tool_id:
+        meta["tool_id"] = tool_id
+    if etype == "working" and detail is None:
+        detail = '{"tool": "Bash", "target": "x"}'
+    env.ctl.handle_event(etype, detail, meta)
+
+
+def run(env, seconds, step=0.1):
+    for _ in range(round(seconds / step)):
+        env.advance(step)
+
+
+def spy_events(env, monkeypatch):
+    calls = []
+    original = env.ctl._work_motion.event
+
+    def event(kind, **kwargs):
+        calls.append((kind, kwargs.get("session"), kwargs.get("tool_id", "")))
+        return original(kind, **kwargs)
+
+    monkeypatch.setattr(env.ctl._work_motion, "event", event)
+    return calls
+
+
+def spy_reactions(env, monkeypatch):
+    keys = []
+    original = env.ctl.react
+
+    def react(reactions):
+        keys.extend(r.key for r in reactions)
+        return original(reactions)
+
+    monkeypatch.setattr(env.ctl, "react", react)
+    return keys
+
+
+# ---- 事件映射 ----
+@pytest.mark.parametrize("etype, detail, expected", [
+    ("tool_done", None, "PostToolUse"),
+    ("tool_error", "Bash", "PostToolUseFailure"),
+    ("stop", None, "Stop"),
+    ("plan_ready", None, "Stop"),
+    ("work_stopped", None, "Stop"),
+    ("pause_timeout", None, "Stop"),
+    ("notification", "idle_prompt", "Stop"),
+])
+def test_event_mapping(env, monkeypatch, etype, detail, expected):
+    send(env, "working")
+    calls = spy_events(env, monkeypatch)
+    send(env, etype, tool_id="a" if etype.startswith("tool") else None, detail=detail)
+    assert calls[0][:2] == (expected, "s")
+
+
+def test_pre_tool_use_needs_a_tool_id_and_other_events_are_ignored(env, monkeypatch):
+    calls = spy_events(env, monkeypatch)
+    send(env, "working", tool_id=None)
+    send(env, "prompt", tool_id=None)
+    send(env, "notification", tool_id=None, detail="permission_prompt")
+    env.ctl.handle_event("chat_event", None, {"event": "working", "client": "0" * 32})
+    assert calls == []
+    send(env, "working")
+    assert calls == [("PreToolUse", "s", "a")]
+
+
+def test_interrupted_failure_is_fed_as_tool_done(env, monkeypatch):
+    send(env, "working")
+    env.ctl._interrupted.add("s")
+    calls = spy_events(env, monkeypatch)
+    send(env, "tool_error", detail="Bash")
+    assert calls[0][0] == "PostToolUse"
+
+
+def test_disabled_switch_feeds_nothing_and_reenable_is_fresh(env):
+    send(env, "working")
+    first = env.ctl._work_motion
+    env.ctl.set_work_motion_enabled(False)
+    assert env.ctl._work_motion is None and env.win._v3_work is None
+    send(env, "working", tool_id="b")
+    send(env, "tool_done", tool_id="b")
+    env.ctl.set_work_motion_enabled(True)
+    assert env.ctl._work_motion is not first and not env.ctl._work_motion.active
+    assert env.win._v3_work is env.ctl._work_motion
+
+
+def test_sessions_the_state_machine_dropped_are_stopped(env):
+    send(env, "working")
+    assert env.ctl._work_motion.active
+    env.state.end_session("s")
+    env.ctl.sync()
+    assert not env.ctl._work_motion.active
+
+
+# ---- 失败反应与晕头 ----
+def test_scheduler_failure_replaces_dizzy_and_repeat_is_silent(env, monkeypatch):
+    keys = spy_reactions(env, monkeypatch)
+    send(env, "working", tool_id="a")
+    send(env, "tool_error", tool_id="a", detail="Bash")
+    assert env.state.current(env.now) != "dizzy" and "tool_error" in keys
+    env.advance(3)
+    send(env, "working", tool_id="b")
+    keys.clear()
+    send(env, "tool_error", tool_id="b", detail="Bash")
+    assert env.state.current(env.now) != "dizzy" and "tool_error" not in keys
+
+
+@pytest.mark.parametrize("why", ["quiet", "interacting", "disabled"])
+def test_unhandled_failure_keeps_old_dizzy_and_line(env, monkeypatch, why):
+    if why == "quiet":
+        env.ctl.set_activity("quiet")
+    elif why == "disabled":
+        env.ctl.set_work_motion_enabled(False)
+    send(env, "working")
+    if why == "interacting":
+        env.ctl._work_motion.set_interacting(True)
+    keys = spy_reactions(env, monkeypatch)
+    send(env, "tool_error", detail="Bash")
+    assert env.state.current(env.now) == "dizzy" and "tool_error" in keys
+
+
+# ---- 授权 ----
+def open_permission(env, session="s"):
+    return env.ctl.hub.permissions.open("Bash", "ls", session=session, key="k")
+
+
+def test_pending_permission_marks_session_waiting_until_it_goes_away(env, monkeypatch):
+    calls = []
+    monkeypatch.setattr(env.ctl._work_motion, "set_waiting", lambda s, w: calls.append((s, w)))
+    rid = open_permission(env)
+    env.ctl._sync_permission()
+    env.ctl._sync_permission()
+    env.ctl.hub.permissions.withdraw(rid)
+    env.ctl._sync_permission()
+    assert calls == [("s", True), ("s", False)]
+
+
+def test_legacy_request_without_session_is_ignored(env, monkeypatch):
+    calls = []
+    monkeypatch.setattr(env.ctl._work_motion, "set_waiting", lambda s, w: calls.append((s, w)))
+    open_permission(env, session="")
+    env.ctl._sync_permission()
+    assert calls == []
+
+
+@pytest.mark.parametrize("allow", [False, True])
+def test_panel_decision_drops_only_denied_tool(env, monkeypatch, allow):
+    send(env, "working")
+    dropped = []
+    monkeypatch.setattr(env.ctl._work_motion, "drop_latest", dropped.append)
+    rid = open_permission(env)
+    env.ctl._sync_permission()
+    env.ctl._on_permission_decided(rid, allow)
+    assert dropped == ([] if allow else ["s"])
+
+
+def test_no_thinking_while_approval_is_pending(env):
+    send(env, "working")
+    open_permission(env)
+    env.ctl._sync_permission()
+    env.mono[0] += THINK_AFTER + 2
+    assert not env.ctl._work_motion.sample().thinking
+
+
+# ---- 窗口叠加 ----
+def test_overlay_only_while_showing_working(env):
+    send(env, "working")
+    run(env, 1.0)
+    assert env.win.sprite_name == "working"
+    assert env.win.v3_expression == alias_name(*WORK_FACES[0])
+    focused = env.win._v3_pose.head_y
+    env.win.set_state("happy", animate=False)
+    env.mono[0] += 0.1
+    env.win.advance_to(env.mono[0])
+    assert env.win.v3_expression == "happy"
+    assert env.ctl._work_motion.active
+    env.win.set_state("working", animate=False)
+    env.ctl.set_work_motion_enabled(False)
+    run(env, 1.0)
+    assert env.win.v3_expression == "neutral"
+    assert focused - env.win._v3_pose.head_y > FOCUS_DROP / 2
+
+
+def test_interaction_zeroes_motion_immediately(env, monkeypatch):
+    send(env, "working")
+    run(env, 1.0)
+    monkeypatch.setattr(env.win, "_v3_busy", lambda: True)
+    env.mono[0] += 0.03
+    env.win.advance_to(env.mono[0])
+    assert env.win._v3_work_sample == Motion()
+    assert env.win.v3_expression == "neutral"
+
+
+def test_quiet_keeps_only_focus(env):
+    env.ctl.set_activity("quiet")
+    send(env, "working")
+    run(env, THINK_AFTER + 2, step=0.5)
+    sample = env.win._v3_work_sample
+    assert sample.focus and not sample.dots and not sample.thinking and sample.short is None
+
+
+def test_thinking_dots_show_mirror_and_clear(env):
+    send(env, "working")
+    run(env, THINK_AFTER + 1.5, step=0.5)
+    dots = env.win._work_dots
+    assert dots is not None and dots.dots > 0
+    assert dots.mirrored == (env.win.cheek_side == "right")
+    send(env, "stop", tool_id=None)
+    run(env, 1.0)
+    assert dots.dots == 0
+
+
+# ---- 周期点头 ----
+def nods(env, seconds=40.0):
+    values = []
+    for _ in range(round(seconds / 0.1)):
+        env.mono[0] += 0.1
+        env.win.advance_to(env.mono[0])
+        values.append(env.win._v3_pose_dynamic.head_y)
+    return max(values) > 0
+
+
+def test_codex_only_work_still_nods(env):
+    env.state.observed_working = True
+    env.win.set_state("working", animate=False)
+    assert not env.ctl._work_motion.active
+    assert nods(env)
+
+
+def test_claude_session_replaces_the_nod_until_stop(env):
+    send(env, "working")
+    env.win.set_state("working", animate=False)
+    assert not nods(env)
+    env.ctl._work_motion.event("Stop", session="s")
+    assert nods(env)
+
+
+def test_switch_off_restores_the_nod(env):
+    send(env, "working")
+    env.ctl.set_work_motion_enabled(False)
+    env.win.set_state("working", animate=False)
+    assert nods(env)
+
+
+# ---- 预热与打包 ----
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_work_faces_registered_and_prewarmed_on_both_sides(qapp, monkeypatch, side):  # noqa: F811
+    monkeypatch.setattr(v3_window, "PREWARM_EXECUTOR", InlineExecutor())
+    win = v3_window.V3PetWindow(height=200, autostart=False, debug=False, initial_side=side)
+    try:
+        win._v3_prewarmer.collect()
+        rig = win._v3_rig
+        assert rig.v3_side == side
+        frames = set(win._v3_renderer.head_surface.frames) | set(win._v3_prewarmer.pending)
+        for face, drop in WORK_FACES:
+            name = alias_name(face, drop)
+            assert name in rig.faces and name in rig.cheek_images
+            assert all((name, round(level, 5)) in frames for level in (BLINK_LEVELS[0], 1.0)), name
+    finally:
+        win.close()
+
+
+def test_mouth_constants_match_the_asset_tools():
+    assert MOUTH_K == v3_s0_faces.MOUTH_K
+    assert MOUTH_NAMES == v3_bundle_files.MOUTH_NAMES
+
+
+def test_save_field_defaults_on_and_round_trips():
+    assert S.SaveData.from_dict({}).work_motion is True
+    data = S.SaveData.from_dict({"work_motion": False})
+    assert data.work_motion is False
+    assert S.SaveData.from_dict(data.to_dict()).work_motion is False

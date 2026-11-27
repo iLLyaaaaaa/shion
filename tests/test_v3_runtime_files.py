@@ -46,7 +46,9 @@ def test_never_opened_files_are_not_in_the_list_and_not_runtime(trace):
     opened = set(trace["files"])
     for name in ("parts_map.json", "sources.json", "scene_map.json"):
         assert not any(p.endswith("/" + name) for p in opened), name
-    assert not any(p.startswith("assets/sprites/v3/parts/") or p.startswith("assets/sprites/raw") for p in opened)
+    parts = {p for p in opened if p.startswith("assets/sprites/v3/parts/")}
+    assert parts == {f"assets/sprites/v3/parts/mouth_{name}.png" for name in ("pout", "smile", "wavy")}
+    assert not any(p.startswith("assets/sprites/raw") for p in opened)
     assert not any(TOOL_ONLY.fullmatch(Path(p).name) for p in v3_files(ROOT) if "/expressions/" in p)
 
 
@@ -65,4 +67,6 @@ def test_spec_datas_match_the_list_and_skip_sources():
     datas = spec_datas(ROOT)
     assert len(datas) == len(runtime_files(ROOT))
     assert all(Path(src).is_file() for src, _ in datas)
-    assert not any("/raw" in dest or "parts" in dest.split("/")[-1] for _, dest in datas)
+    assert not any("/raw" in dest for _, dest in datas)
+    parts = sorted(Path(src).name for src, dest in datas if dest.endswith("/parts"))
+    assert parts == ["mouth_pout.png", "mouth_smile.png", "mouth_wavy.png"]

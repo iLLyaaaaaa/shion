@@ -260,3 +260,90 @@ def test_stop_during_long_tool_releases_focus(motion):
     assert not sample(motion, 60).thinking
     assert sample(motion, 60 + FOCUS_EXIT / 2).focus
     assert sample(motion, 60 + FOCUS_EXIT) == Motion()
+
+
+# ---- 授权挂起 / 否决 / 返回值 ----
+def test_waiting_session_tools_are_not_running(motion):
+    _, scheduler = motion
+    event(motion, 0, "PreToolUse")
+    scheduler.set_waiting("session", True)
+    assert sample(motion, FOCUS_GRACE).focus
+    later = sample(motion, THINK_AFTER + 5)
+    assert not later.thinking and not later.dots and not later.focus
+
+
+def test_approval_restarts_the_tool_clock(motion):
+    clock, scheduler = motion
+    event(motion, 0, "PreToolUse")
+    clock.now = 1
+    scheduler.set_waiting("session", True)
+    clock.now = 100
+    scheduler.set_waiting("session", False)
+    almost = sample(motion, 100 + THINK_AFTER - 0.1)
+    assert almost.focus and not almost.thinking
+    assert sample(motion, 100 + THINK_AFTER + 0.1).thinking
+
+
+def test_denied_tool_is_dropped_without_a_reaction(motion):
+    clock, scheduler = motion
+    event(motion, 0, "PreToolUse")
+    clock.now = 1
+    scheduler.set_waiting("session", True)
+    clock.now = 8
+    scheduler.drop_latest("session")
+    scheduler.set_waiting("session", False)
+    assert sample(motion, 8).short is None
+    assert not sample(motion, 8 + FOCUS_GRACE + FOCUS_EXIT).focus
+    assert not sample(motion, 8 + THINK_AFTER + 5).thinking
+
+
+def test_drop_latest_keeps_the_older_parallel_tool(motion):
+    clock, scheduler = motion
+    event(motion, 0, "PreToolUse", "old")
+    event(motion, 2, "PreToolUse", "denied")
+    clock.now = 3
+    scheduler.drop_latest("session")
+    assert sample(motion, THINK_AFTER + 0.5).thinking
+    assert scheduler.event("PostToolUseFailure", session="session", tool_id="denied") is None
+    assert sample(motion, THINK_AFTER + 0.6).short != "failure"
+
+
+def test_other_sessions_keep_thinking_while_one_waits(motion):
+    _, scheduler = motion
+    event(motion, 0, "PreToolUse")
+    event(motion, 0, "PreToolUse", "b", session="other")
+    scheduler.set_waiting("session", True)
+    assert sample(motion, THINK_AFTER + 1).thinking
+
+
+def test_stop_clears_waiting(motion):
+    _, scheduler = motion
+    event(motion, 0, "PreToolUse")
+    scheduler.set_waiting("session", True)
+    event(motion, 1, "Stop", "")
+    assert not scheduler.active
+    event(motion, 2, "PreToolUse", "c")
+    assert sample(motion, 2 + THINK_AFTER + 1).thinking
+
+
+def test_event_reports_the_short_action_it_started(motion):
+    clock, scheduler = motion
+
+    def fire(at, kind, tool="a"):
+        clock.now = at
+        return scheduler.event(kind, session="session", tool_id=tool)
+
+    assert fire(0, "PreToolUse") is None
+    assert fire(1, "PostToolUseFailure") == "failure"
+    fire(2, "PreToolUse")
+    assert fire(3, "PostToolUseFailure") == "repeat_failure"
+    fire(40, "PreToolUse")
+    assert fire(46, "PostToolUse") == "success"
+    fire(50, "PreToolUse")
+    scheduler.set_activity("quiet")
+    assert fire(51, "PostToolUseFailure") is None
+    scheduler.set_activity("normal")
+    fire(52, "PreToolUse")
+    scheduler.set_interacting(True)
+    assert fire(200, "PostToolUseFailure") is None
+    assert fire(201, "Stop", "") is None
