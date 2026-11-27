@@ -381,6 +381,7 @@
     "pause_label_named": "暂停中：{name}",
     "session_n": "会话 {n}",
     "menu_show_task_chips": "显示任务标签",
+    "menu_work_motion": "工作时的小动作",
     "task_board_clear": "全部清除",
     "task_board_collapse": "收起",
     "task_board_source_claude_code": "Claude Code",

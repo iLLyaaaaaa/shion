@@ -382,6 +382,7 @@
     "pause_label_named": "一時停止中：{name}",
     "session_n": "セッション {n}",
     "menu_show_task_chips": "タスクラベルを表示",
+    "menu_work_motion": "作業中の小さな動き",
     "task_board_clear": "すべて消去",
     "task_board_collapse": "閉じる",
     "task_board_source_claude_code": "Claude Code",

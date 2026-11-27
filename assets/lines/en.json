@@ -380,6 +380,7 @@
     "pause_label_named": "Paused: {name}",
     "session_n": "Session {n}",
     "menu_show_task_chips": "Show task chips",
+    "menu_work_motion": "Small motions while working",
     "task_board_clear": "Clear all",
     "task_board_collapse": "Collapse",
     "task_board_source_claude_code": "Claude Code",

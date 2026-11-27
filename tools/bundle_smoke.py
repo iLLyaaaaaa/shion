@@ -433,13 +433,15 @@ def check_bundle(bundle: Path, evidence: Path, expected_version: str) -> dict:
             report["v3"]["seconds"] = round(time.monotonic() - started, 1)
 
             # 包内素材清单反查：只有 spec 清单里的文件，没有 V2 精灵 / raw / parts / 工具素材。
-            from tools.v3_bundle_files import runtime_files
+            from tools.v3_bundle_files import MOUTH_NAMES, runtime_files
             expected_assets = set(runtime_files(Path(__file__).resolve().parent.parent))
             internal = relocated / "_internal"
             packed = {p.relative_to(internal).as_posix() for sub in ("sprites", "weekly")
                       for p in (internal / "assets" / sub).rglob("*") if p.is_file()}
             require(packed == expected_assets, "bundle-v3-assets-equal-list")
-            require(not (internal / "assets/sprites/raw").exists() and not (internal / "assets/sprites/v3/parts").exists()
+            require({p.name for p in (internal / "assets/sprites/v3/parts").iterdir()}
+                    == {f"mouth_{name}.png" for name in MOUTH_NAMES}, "bundle-work-motion-mouths-only")
+            require(not (internal / "assets/sprites/raw").exists()
                     and {p.name for p in (internal / "assets/sprites").glob("*.png")} == {"fx_z.png"}, "no-v2-sprites-raw-parts")
             require(not any((internal / name).exists() for name in ("tests", "build", ".venv")), "no-tests-build-venv")
             report["v3_asset_files"] = len(packed)
@@ -453,6 +455,9 @@ def check_bundle(bundle: Path, evidence: Path, expected_version: str) -> dict:
                 ("desk", ["--state", "desk", "--at", "0.2"]),
                 ("gesture-pinch", ["--gesture", "pinch", "--at", "0.3"]),
                 ("side-right", ["--side", "right"]),
+                *[(f"work-{name}", ["--work-motion", name])
+                  for name in ("focus", "thinking", "success", "failure", "tilt")],
+                ("work-thinking-right", ["--work-motion", "thinking", "--side", "right"]),
                 *[(name, ["--state", name]) for name in ("yawn", "slump", "collapse", "cheer")],
                 ("snacks", ["--panel", "snacks", "--lang", "ja"]),
                 *[(f"connection-{lang}", ["--panel", "connection", "--with-pet", "--lang", lang])
