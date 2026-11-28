@@ -84,6 +84,7 @@ def _opt_key(value) -> tuple[bool, Optional[str]]:
 
 def parse_meta(data: dict) -> Optional[dict]:
     """/event 里可选的会话信息。字段不对返回 None（整个请求 400）；没有就返回空 dict。
+    interrupted / waits_user：只在值为 true 时带上，见 spec 通信协议。
 
     session / tool_id：字符串；proc：{"pid": 正整数, "created": 整数, "name": 进程名, "entry": 字符串, "hooks": [pid…]}。
     """
@@ -95,6 +96,9 @@ def parse_meta(data: dict) -> Optional[dict]:
         if not isinstance(value, str) or not value or len(value) > ID_MAX:
             return None
         meta[key] = value
+    for key in ("interrupted", "waits_user"):
+        if data.get(key) is True:  # 只认布尔 true，其他值当没带
+            meta[key] = True
     proc = data.get("proc")
     if proc is not None:
         if not isinstance(proc, dict):

@@ -92,6 +92,44 @@ def no_real_launch(monkeypatch):
     monkeypatch.setattr(launcher, "_popen", lambda *args, **kwargs: None)
 
 
+@pytest.fixture(autouse=True)
+def cleanup_test_windows():
+    """每个测试结束后停掉后台预热线程（丢掉积压任务），销毁本测试新建、没关掉的顶层窗口。
+
+    不清的话，漏关的窗口和几百个排队任务会带进后面的测试，全仓跑到中途发生过 access violation。
+    清理在主线程做，窗口不会留给后台线程里的垃圾回收去析构。
+    """
+    import sys
+
+    def top_level():
+        widgets = sys.modules.get("PySide6.QtWidgets")
+        if widgets is None:
+            return []
+        app = widgets.QApplication.instance()
+        return list(app.topLevelWidgets()) if isinstance(app, widgets.QApplication) else []
+
+    before = set(top_level())
+    yield
+    module = sys.modules.get("shion.v3_prewarm")
+    if module is not None:
+        assert module.Prewarmer.shutdown_pool(timeout=30.0), "后台预热线程 30 秒内没停下"
+    leftover = [w for w in top_level() if w not in before]
+    if not leftover:
+        return
+    import gc
+    from PySide6.QtCore import QCoreApplication, QEvent, QTimer
+    for widget in leftover:
+        try:
+            for timer in widget.findChildren(QTimer):
+                timer.stop()
+            widget.hide()
+            widget.deleteLater()
+        except RuntimeError:  # C++ 对象已删除
+            pass
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    gc.collect()
+
+
 @pytest.fixture(autouse=True, scope="session")
 def stop_v3_prewarm_thread():
     """整个测试会话结束时关掉 V3 后台预热线程，不让它在解释器收尾时还在 PIL/numpy 里跑。"""

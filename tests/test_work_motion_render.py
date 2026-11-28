@@ -5,10 +5,11 @@ import numpy as np
 import pytest
 from scipy.ndimage import binary_dilation
 
+from shion.v3_prewarm import BLINK_LEVELS
 from shion.work_motion import FOCUS_DROP, Face, Motion
 from tools.work_motion_preview import face_alias, simulation
 from v3proto.animation import Pose, Settings
-from v3proto.face import _blink_plate, plate_face
+from v3proto.face import BLINK_MASK_LEVELS, _blink_plate, painted_lash_residue, plate_face
 from v3proto.motion import pivot_matrix, transform_point, translation
 from v3proto.render import Renderer, Rig, to_pil
 
@@ -70,12 +71,52 @@ def test_work_preview_eye_variant_keeps_the_painted_face(standing_renderer):
 def test_tilt_blink_does_not_replace_the_painted_area_around_eyes(standing_renderer):
     rig = standing_renderer.rig
     original, _ = plate_face(rig, "neutral", 1)
-    result, _ = plate_face(rig, "neutral", .1)
     rest = np.asarray(_blink_plate(rig, "neutral", 1)[0], dtype=int)
-    shut = np.asarray(_blink_plate(rig, "neutral", .1)[0], dtype=int)
-    eye_motion = binary_dilation(np.abs(rest - shut).max(axis=2) > 2, iterations=2)
-    changed = np.any(np.asarray(original) != np.asarray(result), axis=2)
-    assert changed.any() and not changed[~eye_motion].any()
+    swept = np.zeros(rest.shape[:2], dtype=bool)
+    for level in BLINK_MASK_LEVELS:
+        swept |= np.abs(rest - np.asarray(_blink_plate(rig, "neutral", level)[0], dtype=int)).max(axis=2) > 2
+    lash = painted_lash_residue(rig, "neutral", original, _blink_plate(rig, "neutral", 1)[0],
+                                plate_face(rig, "neutral", 1)[1])
+    eye_motion = binary_dilation(swept | lash, iterations=2)
+    for level in BLINK_MASK_LEVELS:
+        result, _ = plate_face(rig, "neutral", level)
+        changed = np.any(np.asarray(original) != np.asarray(result), axis=2)
+        assert not changed[~eye_motion].any(), level
+    assert changed.any()
+
+
+def test_closed_eye_drops_the_painted_upper_lash(standing_renderer):
+    """带泪表情左眼上缘那条只画在原画脸板上的眼线，闭眼时不能留下。"""
+    rig = standing_renderer.rig
+    opened, origin = plate_face(rig, "teary", 1)
+    rebuilt = _blink_plate(rig, "teary", 1)[0]
+    lash = painted_lash_residue(rig, "teary", opened, rebuilt, origin)
+    assert lash.sum() > 300
+    closed = np.asarray(plate_face(rig, "teary", .1)[0], dtype=int)
+    expected = np.asarray(_blink_plate(rig, "teary", .1)[0], dtype=int)
+    assert np.abs(closed - expected)[lash].max() <= 1
+    # 刘海遮罩里的发梢不算眼线
+    box = (origin[0], origin[1], origin[0] + opened.width, origin[1] + opened.height)
+    assert not lash[np.asarray(rig.fringe_mask.crop(box)) > 0].any()
+
+
+def test_blink_mask_levels_match_the_runtime_levels():
+    assert list(BLINK_MASK_LEVELS) == pytest.approx([level for level in BLINK_LEVELS if level < 1.0])
+
+
+def test_every_blink_level_stays_inside_the_mask(standing_renderer):
+    """每个眨眼档相对睁眼有变化的像素都在遮罩里，半闭眼时眼线不缺段。"""
+    rig = standing_renderer.rig
+    faces = [face for face in rig.faces if face in rig.expression_plates]
+    assert "neutral" in faces
+    for face in faces:
+        plate_face(rig, face, .5)
+        mask = np.asarray(rig._blink_regions[face]) > 0
+        rest = np.asarray(_blink_plate(rig, face, 1)[0], dtype=int)
+        for level in BLINK_LEVELS[:-1]:
+            frame = np.asarray(_blink_plate(rig, face, level)[0], dtype=int)
+            missed = (np.abs(rest - frame).max(axis=2) > 2) & ~mask
+            assert not missed.any(), (face, level, int(missed.sum()))
 
 
 @pytest.mark.parametrize("reaction", (None, "happy"))

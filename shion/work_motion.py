@@ -219,12 +219,30 @@ class WorkMotion:
 
     def drop_latest(self, session: str) -> None:
         """授权被否决：CC 不会再为这个工具发结束事件。删掉该会话最晚开始的那个，不触发短动作。"""
-        now = self._advance()
         mine = [key for key in self._tools if key[0] == session]
-        if not mine:
+        if mine:
+            self._drop([max(reversed(mine), key=self._tools.__getitem__)])
+
+    def drop_tool(self, session: str, tool_id: str) -> None:
+        """工具结束但不该有反应（被 Esc 中断、提问得到回答）。"""
+        self._drop([(session, tool_id)])
+
+    def drop_session_tools(self, session: str) -> None:
+        """用户发了新消息：删掉该会话此前开始的全部工具（可能是没收到结束事件的残留）。
+
+        排队消息会在一轮中间送达，所以会话和连续工作时长保留，不当作 Stop。
+        """
+        self._drop([key for key in self._tools if key[0] == session])
+
+    def _drop(self, keys: list[tuple[str, str]]) -> None:
+        """静默删掉工具：保留会话和专注余韵，不触发短动作。"""
+        now = self._advance()
+        keys = [key for key in keys if key in self._tools]
+        if not keys:
             return
         running = bool(self._running())
-        del self._tools[max(reversed(mine), key=self._tools.__getitem__)]
+        for key in keys:
+            del self._tools[key]
         if running and not self._running():
             self._linger(now)
 

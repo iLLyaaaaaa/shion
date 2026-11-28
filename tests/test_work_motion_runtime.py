@@ -235,6 +235,65 @@ def test_thinking_dots_show_mirror_and_clear(env):
     assert dots.dots == 0
 
 
+# ---- 换边 ----
+@pytest.mark.parametrize("first", ["left", "right"])
+def test_side_swap_while_working_keeps_facing_and_bubble_correct(env, monkeypatch, first):
+    """空闲时换过一次边（另一侧进闲置缓存）后开始工作，再换回来：朝向和思考气泡都要跟上。"""
+    other = "right" if first == "left" else "left"
+    win = env.win
+    want = [win.cheek_side]
+    monkeypatch.setattr(win, "_v3_desired_side", lambda: want[0])
+    win._v3_side_started, win.auto_side = True, True
+
+    def move(side, seconds=10.0):
+        want[0] = side
+        for _ in range(round(seconds / 0.05)):
+            env.advance(0.05)
+            if win.cheek_side == side:
+                break
+        assert win.cheek_side == side, f"没换到 {side}，当前表情 {win.v3_expression}"
+        run(env, 1.0, step=0.05)
+
+    move(first)
+    move(other)
+    send(env, "working")
+    win.set_state("working", animate=False)
+    run(env, 5.0)
+    move(first)  # 专注脸
+    run(env, THINK_AFTER, step=0.25)
+    dots = win._work_dots
+    assert dots.dots > 0 and dots.mirrored == (first == "right")
+    move(other)  # 思考脸
+    assert dots.dots > 0 and dots.mirrored == (other == "right")
+
+
+def test_side_swap_blink_restarts_if_the_face_stops_being_ready(env, monkeypatch):
+    """眨眼开始后另一侧缺了当前表情：取消这次眨眼，备好后重新眨，不在睁眼时直接换。"""
+    win = env.win
+    other = "right" if win.cheek_side == "left" else "left"
+    want = [win.cheek_side]
+    monkeypatch.setattr(win, "_v3_desired_side", lambda: want[0])
+    win._v3_side_started, win.auto_side = True, True
+    run(env, 1.0, step=0.05)
+    start = win.cheek_side
+    want[0] = other
+    for _ in range(100):
+        env.advance(0.01)
+        if win._v3_side_blink is not None:
+            break
+    assert win._v3_side_blink is not None and win.cheek_side == start
+    prewarmer = win._v3_prewarmers[win._v3_cache_key(other, win._height, win._v3_dpr)]
+    ready = prewarmer.side_ready
+    monkeypatch.setattr(prewarmer, "side_ready", lambda expression: False)
+    run(env, 1.0, step=0.05)
+    assert win._v3_side_blink is None and win.cheek_side == start
+    monkeypatch.setattr(prewarmer, "side_ready", ready)
+    env.advance(0.01)
+    assert win.cheek_side == start and win._v3_side_blink is not None  # 先重新眨
+    run(env, 1.0, step=0.02)
+    assert win.cheek_side == other
+
+
 # ---- 周期点头 ----
 def nods(env, seconds=40.0):
     values = []
@@ -281,6 +340,8 @@ def test_work_faces_registered_and_prewarmed_on_both_sides(qapp, monkeypatch, si
             name = alias_name(face, drop)
             assert name in rig.faces and name in rig.cheek_images
             assert all((name, round(level, 5)) in frames for level in (BLINK_LEVELS[0], 1.0)), name
+            surface = win._v3_renderer.head_surface
+            assert not surface.cheek.config or name in surface._v3_cheek_done, name
     finally:
         win.close()
 
@@ -295,3 +356,74 @@ def test_save_field_defaults_on_and_round_trips():
     data = S.SaveData.from_dict({"work_motion": False})
     assert data.work_motion is False
     assert S.SaveData.from_dict(data.to_dict()).work_motion is False
+
+
+# ---- 中断、残留工具、等用户回答 ----
+def send_flag(env, etype, tool_id="a", session="s", **flags):
+    meta = {"session": session, **flags}
+    if tool_id:
+        meta["tool_id"] = tool_id
+    env.ctl.handle_event(etype, '{"tool": "other", "target": ""}' if etype == "working" else None, meta)
+
+
+def test_interrupted_long_tool_does_not_celebrate(env):
+    send(env, "working")
+    run(env, 8.0, step=0.5)
+    send_flag(env, "tool_done", interrupted=True)
+    seen = set()
+    for _ in range(20):
+        env.advance(0.1)
+        seen.add(env.win._v3_work_sample.short)
+    assert "success" not in seen
+    assert not env.ctl._work_motion._tools
+
+
+def test_new_prompt_clears_stale_tools_but_keeps_the_session(env):
+    send(env, "working")
+    run(env, THINK_AFTER + 2, step=0.5)
+    motion = env.ctl._work_motion
+    assert env.win._v3_work_sample.thinking
+    worked = motion.worked_seconds
+    send(env, "prompt", tool_id=None)
+    run(env, 0.5)
+    sample = env.win._v3_work_sample
+    assert not sample.thinking and not sample.dots and sample.short is None
+    assert not motion._tools and motion.sessions == {"s"}
+    assert motion.worked_seconds >= worked
+    env.win.set_state("working", animate=False)
+    assert not nods(env, 10.0)
+    assert not env.win._v3_work_sample.thinking
+
+
+def test_new_prompt_leaves_other_sessions_alone(env):
+    send(env, "working", session="s")
+    send(env, "working", tool_id="b", session="t")
+    send(env, "prompt", tool_id=None, session="s")
+    assert set(env.ctl._work_motion._tools) == {("t", "b")}
+
+
+def test_question_waiting_is_not_thinking_and_does_not_celebrate(env):
+    send_flag(env, "working", waits_user=True)
+    run(env, THINK_AFTER + 5, step=0.5)
+    sample = env.win._v3_work_sample
+    assert not sample.thinking and not sample.dots and not sample.focus
+    send(env, "tool_done")
+    run(env, 0.5)
+    assert env.win._v3_work_sample.short != "success"
+    assert not env.ctl._work_asking and not env.ctl._work_waiting
+    send(env, "working", tool_id="next")  # 回答之后恢复正常计时
+    run(env, THINK_AFTER + 1.5, step=0.5)
+    assert env.win._v3_work_sample.thinking
+
+
+@pytest.mark.parametrize("ending, detail", [("prompt", None), ("stop", None), ("notification", "idle_prompt"),
+                                            ("tool_error", "AskUserQuestion")])
+def test_question_waiting_is_always_cleared(env, ending, detail):
+    send_flag(env, "working", waits_user=True)
+    send(env, ending, tool_id="a" if ending == "tool_error" else None, detail=detail)
+    run(env, 0.5)
+    assert not env.ctl._work_asking and not env.ctl._work_waiting
+    assert not env.ctl._work_motion._waiting
+    send(env, "working", tool_id="next")
+    run(env, THINK_AFTER + 1.5, step=0.5)
+    assert env.win._v3_work_sample.thinking

@@ -252,7 +252,7 @@ v5 可选字段 `time_speech`：`{"date": "2026-10-21", "spoken": ["time_noon"]}
 | `react` | 预留（目前没有调用方） | `detail` 是表情名，临时切换到该表情 3 秒 |
 
 - `POST /feedback/take {"session": 可选}` → 返回 `{"text": "…"}`：取走反馈（带 session：取给这个会话的和无归属的；不带或不合法：只取无归属的，旧 hook 兼容），按存档语言合成要注入的文字（没有则为空串；`inject_praise` 为 false 时仍清空但返回空串）。读取和清空是同一个原子操作
-- 会话字段（`/event` 可选，`server.parse_meta` 校验，不对就 400）：`session`（stdin 的 session_id）、`tool_id`（tool_use_id），以及 prompt / PreToolUse 附带的 `proc`：`{"pid", "created"(FILETIME), "name"(只认 claude.exe/node.exe/bun.exe), "entry"(CLAUDE_CODE_ENTRYPOINT), "hooks"(hook 自己到 CC 之间的 pid，最多 8 个)}`。带会话字段时回调为 `on_event(type, detail, meta)`，否则仍是两参数。另有可选 `project`：hook 取 stdin `cwd` 的最后一段（只发文件夹名，不发完整路径）；服务端 `clean_project` 校验：必须是字符串，去掉控制字符（Unicode Cc）和格式字符（Cf，含 RTL 覆盖），去首尾空白，含 `/` `\`、为空或超过 64 字时**只丢掉这个字段，事件照常处理**（不 400）。只用于工作遥控菜单和检查点面板的显示名
+- 会话字段（`/event` 可选，`server.parse_meta` 校验，不对就 400）：`session`（stdin 的 session_id）、`tool_id`（tool_use_id），以及 prompt / PreToolUse 附带的 `proc`：`{"pid", "created"(FILETIME), "name"(只认 claude.exe/node.exe/bun.exe), "entry"(CLAUDE_CODE_ENTRYPOINT), "hooks"(hook 自己到 CC 之间的 pid，最多 8 个)}`。带会话字段时回调为 `on_event(type, detail, meta)`，否则仍是两参数。另有可选 `project`：hook 取 stdin `cwd` 的最后一段（只发文件夹名，不发完整路径）；服务端 `clean_project` 校验：必须是字符串，去掉控制字符（Unicode Cc）和格式字符（Cf，含 RTL 覆盖），去首尾空白，含 `/` `\`、为空或超过 64 字时**只丢掉这个字段，事件照常处理**（不 400）。只用于工作遥控菜单和检查点面板的显示名。另有两个可选布尔字段，只在为 `true` 时发送，服务端也只认布尔 `true`（其他值当没带，不 400）：`interrupted`（Esc 中断时的 `tool_done`）和 `waits_user`（`AskUserQuestion` 的 `working`）。两者都不带工具名和内容
 - `POST /pause/wait {"wait": 秒, "session": 可选}` → `{"paused": true|false, "stop": true|false}`：检查点长轮询。没在停下就立即返回；停下等待中最多等 `wait` 秒（上限 30），用户点“继续”立即返回 `paused: false`；等满上限（`pause_timeout`）时**此刻正在等的所有请求**都返回 `stop: true`（之后到达的请求不受影响，不留残余状态）；这个 `session` 被“立即中断”过时立即返回 `stop: true`（只生效一次，正在等的也会被唤醒）。拿到 stop 时服务线程向界面发内部事件 `work_stopped`（带 session）。hub 记录正在等的请求数，两段长轮询之间 2 秒内仍算“在等”。**没有任何接口能让 HTTP 调用方开始停下、结束这一轮或请求中断**，`/event` 里的 `work_stopped` 一律 400；`prompt` 事件到达时服务线程直接解除等待；`stop` 事件在没有 hook 正在等时作废没用上的停下；`prompt` / `stop` 带 session 时作废该会话没用上的中断标记
 - `POST /permission/open {"tool", "detail", "session"?, "key"?}` → `{"id"}`（请求体上限放宽到 64 KB；排队上限 20，满了返回 503；`session` ≤128 字，`key` 为 ≤64 位小写十六进制，不对就 400）；`POST /permission/settle {"session", "key"?}` → `{"settled": N}`：撤掉这个会话（给了 key 就只撤指纹相同的）还在等的请求，hook 之后拿到 `gone`、不给决定；`/event` 的 `prompt` / `stop` / `notification`（`idle_prompt`）带 session 时同样撤掉该会话全部未决请求；`POST /permission/wait {"id", "wait"}` → `{"id", "status"}`，`status` 是 `pending`/`allow`/`deny`/`gone`，`allow`/`deny` 只能取一次；`POST /permission/withdraw {"id"}` 撤回。**没有任何接口、任何字段能写入 allow/deny**，决定只来自诗音界面上的按钮（有测试往所有接口和事件类型里塞各种“同意”字段，请求始终保持 pending；另有源码级测试保证只有 controller 的按钮回调会写入决定）
 - `type = pause_timeout`（hook 等满上限后发来）：只在停下等待中有效，界面放掉其他并行等待的 hook（也返回 stop），提醒一次“停太久了，这一轮先结束啦，在 CC 里说一声就能接着做”（不常驻）
@@ -273,8 +273,9 @@ v5 可选字段 `time_speech`：`{"date": "2026-10-21", "spoken": ["time_noon"]}
 - 所有事件都带 `session`（和 `tool_id`）；UserPromptSubmit / PreToolUse 另带 `proc`：用 Toolhelp 快照从 hook 自己沿父进程链往上找，有 `CLAUDE_PID` 环境变量时必须在链上找到它（否则不带），没有时取最近的 claude/node/bun 祖先；进程表工具在 `shion/winproc.py`（只用标准库）
 - `PostToolUse` / `PostToolUseFailure` 一进来（检查点等待之前）先调 `/permission/settle`，带 session 和 `key = sha256(json.dumps([tool_name, tool_input], sort_keys=True))` 前 32 位：工具已经跑过，说明它的授权在 CC 里答过了
 - `PermissionRequest`：`/permission/open` 带 session 和同样算法的 key（官方：PermissionRequest 没有 tool_use_id，只能按工具名 + 参数配对）
+- `PreToolUse`：工具是 `AskUserQuestion` 时多带 `waits_user: true`
 - `Notification`：detail 发 `notification_type`（截短 40 字），不转发 message
-- `PostToolUseFailure`：发 `tool_error`；`is_interrupt`（用户在 CC 里按 Esc）时改发 `tool_done`。**不是检查点**：实测（2.1.289）CC 不理会它返回的 `continue: false`
+- `PostToolUseFailure`：发 `tool_error`；`is_interrupt`（用户在 CC 里按 Esc）时改发带 `interrupted: true` 的 `tool_done`。**不是检查点**：实测（2.1.289）CC 不理会它返回的 `continue: false`
 - `PostToolUse`：**检查点**（同 PreToolUse 的 `/pause/wait` 逻辑）。放行后先发 `tool_done`，再调用 `/feedback/take`，非空则输出 `hookSpecificOutput.additionalContext`（Claude 工作中即可收到反馈）。被立即中断或等满上限时输出 `{"continue": false, "stopReason": …}`，不取反馈（留给下一次 UserPromptSubmit）
 - `PreToolUse`：**检查点**。先问 `/pause/wait`；停下等待中就按 25 秒一段一直等，直到“继续”或 `prompt` 解除；诗音没开、连不上、返回内容不对一律放行（`stop`/`paused` 必须恰好是 `true` 才算数）。被立即中断或等满上限时输出 `{"continue": false, "stopReason": …}` 并附带 `permissionDecision: deny`（保证这次工具不执行），不发 `working`；等满上限（`remote.pause_timeout`，默认 30 分钟）同样处理并发 `pause_timeout`
 - `stopReason` 按存档语言取 `ui.hook_stop`（默认“用户通过诗音让这一轮工作停下，请等待用户指示”）；等满上限取 `ui.hook_stop_timeout`（默认“用户很久没有回应，这一轮先结束，请等待用户指示”）。官方文档：`continue: false` 让 Claude 在 hook 运行后完全停止处理，优先于任何事件专属的决定字段；`stopReason` 显示给用户并留在对话里；对 PreToolUse 和 PostToolUse 都有效
@@ -420,7 +421,13 @@ v5 可选字段 `time_speech`：`{"date": "2026-10-21", "spoken": ["time_noon"]}
 
 调度在 `shion/work_motion.py`（动作参数都在文件顶部，已经过用户确认），表情别名在 `shion/work_faces.py`，思考点是独立的点穿小窗 `shion/work_overlay.py`。
 
-**只由 Claude Code 驱动。** ChatGPT（Codex）和 Claude 聊天不触发任何小动作。事件映射：带 tool_id 的 `working` 为工具开始，`tool_done` 为成功，`tool_error` 为失败（被“立即中断”结束的工具按成功处理）；`stop`、`work_stopped`、`pause_timeout`、`plan_ready` 和 `notification` 的 `idle_prompt` 结束该会话。状态机里已经不算工作的会话（超时、中断、临时关闭联动）同样结束。时钟用窗口的单调时钟。
+**只由 Claude Code 驱动。** ChatGPT（Codex）和 Claude 聊天不触发任何小动作。事件映射：带 tool_id 的 `working` 为工具开始，`tool_done` 为成功，`tool_error` 为失败；`stop`、`work_stopped`、`pause_timeout`、`plan_ready` 和 `notification` 的 `idle_prompt` 结束该会话。状态机里已经不算工作的会话（超时、中断、临时关闭联动）同样结束；点“立即中断”时诗音结束该会话，调度器随之 Stop，那个工具之后到的事件被忽略。时钟用窗口的单调时钟。
+
+不触发短动作、只静默删掉工具的情况（会话、连续工作时长和专注余韵保留）：
+
+- `prompt`：删掉该会话此前开始的全部工具，清掉可能没收到结束事件的残留。不当作 Stop，因为 CC 工作中排队的消息会在一轮中间触发 UserPromptSubmit；若真有工具跨过它还在跑，只是没有后续的思考点和结束反应。
+- 带 `interrupted` 的 `tool_done`（在 CC 里按 Esc）。
+- 带 `waits_user` 的工具（`AskUserQuestion`）结束。它运行期间该会话按“等用户”处理，和授权挂起一样不算在跑，所以不出思考点；它若以 `tool_error` 结束，没有短动作，但沿用原来的 dizzy 和台词（和 3.2.0 相同）。等待是按会话生效的，同一会话并行的其他工具在此期间也不计时。该会话 `prompt`、结束或失效时一并清掉。`ExitPlanMode` 不另外处理：它请求授权时发的 `plan_ready` 已经结束该会话。
 
 | 动作 | 触发 | 表现 |
 |---|---|---|
@@ -436,14 +443,17 @@ v5 可选字段 `time_speech`：`{"date": "2026-10-21", "spoken": ["time_noon"]}
 - 只在显示状态为 `working` 时叠加画面，其他状态下调度器照常计时。
 - 拖动、按住、捏脸、敲头、摸头、拎起、下落等互动期间立即归零。
 - 活跃度“安静”档只保留专注下沉。
-- 有 CC 会话工作时关闭原来的周期点头；只有 Codex 在工作时照旧点头。
+- CC 会话从它的第一个工具事件起到结束为止关闭原来的周期点头（发消息后、第一个工具之前照旧点头）；只有 Codex 在工作时照旧点头。
 - 开始完整失败反应时不再进入 dizzy，`tool_error` 台词照说；冷却内的失败不进 dizzy，也不说台词。安静档和互动中保持原来的 dizzy 和台词。
 - 授权请求挂起时，该会话的工具不算在跑，结束后重新计时。在诗音面板上否决时直接移除那个工具（Claude Code 不会为它发结束事件）。
 - 多个 CC 会话共用一个调度器：任一会话有工具在跑就算专注，成功和失败的冷却全局共用。
 
 开关：右键 → “设置” → “工作时的小动作”，对应存档字段 `work_motion`，默认开启，旧存档按开启处理。关闭后工作表现与 3.2.0 相同（周期点头、失败时 dizzy、台词）；重新开启时调度器从头计时。
 
-已知局限：诗音授权面板超时撤回后，用户再在 Claude Code 的授权框里否决，诗音收不到事件，该工具会保留到这一轮 Stop。
+已知局限：
+
+- 授权请求在 Claude Code 里被否决而诗音没收到消息时（例如诗音面板超时撤回之后才否决），那个工具会保留到这一轮结束，或该会话的下一条消息。
+- 暂停（“停下”）的时间会算进工具时长和连续工作时长：点“继续”后很短的工具也可能按长工具庆祝，暂停很久可能提前打哈欠。
 
 ## 诗音的对话菜单（v0.4）
 

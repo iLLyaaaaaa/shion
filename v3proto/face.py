@@ -1,6 +1,9 @@
 """Shared brow masks: mouth includes brows in the three-layer rig contract."""
 import numpy as np
-from PIL import Image,ImageDraw
+from PIL import Image,ImageChops,ImageDraw
+
+# Every eye opening below 1.0 that a blink can show (shion.v3_prewarm.BLINK_LEVELS).
+BLINK_MASK_LEVELS = tuple(i / 20 for i in range(2, 20))
 
 
 def reference_face(rig,expression,eye_scale):
@@ -38,6 +41,38 @@ def register_plate_variant(rig, expression, base):
     rig.expression_plates[expression] = plate, origin
 
 
+def painted_lash_residue(rig,expression,opened,rest,origin):
+    """Upper-lash ink that only the painted open plate has.
+
+    The rebuilt eye layers never draw it, so no blink level sweeps it and it
+    would stay behind as an open-eye stroke on a closed lid. Only dark pixels
+    next to the thick upper lash qualify; hair in front of the eyes does not.
+    """
+    from scipy import ndimage as nd
+    painted=np.asarray(opened)
+    weights=np.array((.3,.59,.11))
+    ink=painted[...,:3]@weights
+    thick=nd.binary_opening((ink<100)&(painted[...,3]>128),iterations=5)
+    upper=np.zeros(ink.shape,bool);lash=np.zeros(ink.shape,bool)
+    for name in rig.face_parts(expression):
+        part=rig.parts[name]
+        if not part['role'].startswith('eye'):continue
+        x,y=part['x']-origin[0],part['y']-origin[1]
+        width,height=part['size']
+        zone=np.zeros(ink.shape,bool)
+        zone[max(0,y-14):y+height//2,max(0,x-14):x+width+14]=True
+        upper|=zone
+        labels,count=nd.label(thick&zone,np.ones((3,3)))
+        if count:lash|=labels==np.bincount(labels.ravel())[1:].argmax()+1
+    if not lash.any():return lash
+    rebuilt=np.asarray(rest)[...,:3]@weights
+    residue=upper&(ink<120)&(ink<rebuilt-40)&(nd.distance_transform_edt(~lash)<=9)
+    if rig.fringe_mask is not None:
+        box=(origin[0],origin[1],origin[0]+opened.width,origin[1]+opened.height)
+        residue&=np.asarray(rig.fringe_mask.crop(box))==0
+    return residue
+
+
 def plate_face(rig,expression,eye_scale):
     if expression not in rig.expression_plates:
         return _blink_plate(rig,expression,eye_scale)
@@ -54,9 +89,16 @@ def plate_face(rig,expression,eye_scale):
     if cache is None:cache=rig._blink_regions={}
     if expression not in cache:
         from scipy import ndimage as nd
-        rest=np.asarray(_blink_plate(rig,expression,1)[0]).astype(int)
-        closed=np.asarray(_blink_plate(rig,expression,.1)[0]).astype(int)
-        moving=np.abs(rest-closed).max(-1)>2
+        rest=_blink_plate(rig,expression,1)[0]
+        # The union of every blink level: half-closed lids sweep pixels that
+        # differ in neither the open nor the closed frame. Pillow keeps the
+        # per-level difference in uint8, several times faster than numpy int.
+        swept=None
+        for level in BLINK_MASK_LEVELS:
+            delta=ImageChops.difference(rest,_blink_plate(rig,expression,level)[0])
+            swept=delta if swept is None else ImageChops.lighter(swept,delta)
+        moving=np.asarray(swept).max(-1)>2
+        moving|=painted_lash_residue(rig,expression,opened,rest,origin)
         # Keep the painted plate around the eyes and use a 2px AA margin.
         # A wider band replaces stable blush/face pixels with the clean plate.
         moving=nd.binary_dilation(moving,iterations=2)

@@ -424,3 +424,34 @@ def test_request_does_not_retry_when_the_token_did_not_change(monkeypatch, tmp_p
     assert h.request("/event", {}) is None
     assert attempts == ["Bearer " + "e" * 64]
     assert h._down is False  # 403 是服务端答了，不算连接失败
+
+
+@pytest.mark.parametrize("name, data, expected", [
+    ("PostToolUseFailure", {"tool_name": "Bash", "is_interrupt": True}, {"type": "tool_done", "interrupted": True}),
+    ("PostToolUseFailure", {"tool_name": "Bash", "is_interrupt": False}, {"type": "tool_error", "detail": "Bash"}),
+    ("PreToolUse", {"tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "私密问题"}]}},
+     {"type": "working", "waits_user": True, "detail": '{"tool": "other", "target": ""}'}),
+    ("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "x"}},
+     {"type": "working", "detail": '{"tool": "bash", "target": ""}'}),
+])
+def test_work_motion_flags_add_only_a_boolean(monkeypatch, name, data, expected):
+    """中断 / 提问只多发一个布尔标记，不带工具名和问题内容。"""
+    h = load_hook()
+    calls = []
+    monkeypatch.setattr(h.sys, "argv", [str(HOOK), name])
+    monkeypatch.setattr(h, "read_input", lambda: data)
+    monkeypatch.setattr(h, "shion_running", lambda: None)
+    monkeypatch.setattr(h, "find_cc_process", lambda: None)
+    monkeypatch.setattr(h, "settle_permission", lambda data: None)
+    monkeypatch.setattr(h, "ensure_running", lambda: None)
+    monkeypatch.setattr(h, "pause_gate", lambda *a, **k: None)
+    monkeypatch.setattr(h, "request", lambda path, payload=None, **k: calls.append((path, payload)))
+    h.main()
+    assert calls == [("/event", expected)]
+
+
+@pytest.mark.parametrize("value, kept", [(True, True), (False, False), (1, False), ("true", False), (None, False)])
+def test_server_only_accepts_boolean_true_flags(value, kept):
+    from shion.server import parse_meta
+    meta = parse_meta({"session": "s", "interrupted": value, "waits_user": value})
+    assert meta == ({"session": "s", "interrupted": True, "waits_user": True} if kept else {"session": "s"})

@@ -123,7 +123,8 @@ class PetController(QObject):
         self._lift_hint_at = -1e9  # 上次说“捏着脸往上提”的窗口单调时间
         self._work_timer = WorkTimer()
         self._work_motion: Optional[WorkMotion] = None
-        self._work_waiting: set[str] = set()  # 已告诉小动作调度器“授权挂起”的会话
+        self._work_waiting: set[str] = set()  # 已告诉小动作调度器“在等用户”的会话
+        self._work_asking: set[tuple[str, str]] = set()  # 还没答完的提问工具 (session, tool_id)
         self.limits = Limits(state.save.stamina_announced)
         self._seven_saved_at = 0.0  # 上次因 7 天额度最后已知值写盘的时间
         self.usage = UsageService(scheduler.path.parent)
@@ -793,29 +794,48 @@ class PetController(QObject):
             if self._work_motion is not None:
                 self._work_motion = None
                 self._work_waiting = set()
+                self._work_asking = set()
                 self.window.set_work_motion(None)
             return
         level = self.state.save.activity_level
         if self._work_motion is None:
             self._work_motion = WorkMotion(self.window.monotonic_time, activity=level)
             self._work_waiting = set()
+            self._work_asking = set()
             self.window.set_work_motion(self._work_motion)
         self._work_motion.set_activity(level)
         for session in self._work_motion.sessions.difference(self.state.working_sessions(now)):
             self._work_motion.event("Stop", session=session)
+            self._forget_work_asking(session)
 
     def set_work_motion_enabled(self, enabled: bool) -> None:
         self.state.save.work_motion = bool(enabled)
         self.scheduler.mark_dirty(self._now())
         self.sync()
 
+    def _forget_work_asking(self, session: str) -> None:
+        self._work_asking = {key for key in self._work_asking if key[0] != session}
+
     def _feed_work_motion(self, etype: str, detail: Optional[str], session: Optional[str],
-                          tool_id: Optional[str]) -> Optional[str]:
+                          tool_id: Optional[str], *, interrupted: bool = False,
+                          waits_user: bool = False) -> Optional[str]:
         """CC 事件喂给调度器；返回它因此开始的短动作名。"""
         motion = self._work_motion
         if motion is None:
             return None
         self._sync_work_waiting()  # CC 里答过授权时，结束事件可能比下一个 tick 先到
+        key = (session or "", tool_id or "")
+        if etype == "prompt":
+            motion.drop_session_tools(key[0])
+            self._forget_work_asking(key[0])
+            self._sync_work_waiting()
+            return None
+        if etype in ("tool_done", "tool_error") and (key in self._work_asking
+                                                      or (interrupted and etype == "tool_done")):
+            motion.drop_tool(*key)  # 提问得到回答、或被 Esc 中断：不庆祝
+            self._work_asking.discard(key)
+            self._sync_work_waiting()
+            return None
         if etype == "working" and tool_id:
             kind = "PreToolUse"
         elif etype == "tool_done":
@@ -827,13 +847,20 @@ class PetController(QObject):
             kind = "Stop"
         else:
             return None
-        return motion.event(kind, session=session or "", tool_id=tool_id or "")
+        short = motion.event(kind, session=key[0], tool_id=key[1])
+        if kind == "Stop":
+            self._forget_work_asking(key[0])
+        elif kind == "PreToolUse" and waits_user:
+            self._work_asking.add(key)
+            self._sync_work_waiting()
+        return short
 
     def _sync_work_waiting(self) -> None:
         motion = self._work_motion
         if motion is None:
             return
         waiting = {r.session for r in self.hub.permissions.pending() if r.session}
+        waiting |= {session for session, _ in self._work_asking}
         for session in waiting - self._work_waiting:
             motion.set_waiting(session, True)
         for session in self._work_waiting - waiting:
@@ -1064,7 +1091,9 @@ class PetController(QObject):
             return
         if etype == "tool_error" and session in self._interrupted:
             etype, detail = "tool_done", None  # 被“立即中断”结束的工具：本来就会失败，不说“出错了”
-        short = self._feed_work_motion(etype, detail, session, tool_id)
+        short = self._feed_work_motion(etype, detail, session, tool_id,
+                                       interrupted=meta.get("interrupted") is True,
+                                       waits_user=meta.get("waits_user") is True)
         if etype == "stop" and ended_by_shion:
             # 诗音结束的这一轮（CC 随后照常发 Stop）：和 work_stopped 一样，不加任务数、不 done、不说完成、不催
             self._end_pending.discard(session or "")

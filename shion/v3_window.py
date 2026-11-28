@@ -288,6 +288,9 @@ class V3PetWindow(PetWindow):
             # 工作小动作的派生表情不会当反应脸用
             prewarmer.request_reactions(dict.fromkeys(STATE_EXPRESSIONS.values()),
                                         [face for face in renderer.rig.faces if not face.startswith(ALIAS_PREFIX)])
+        # 派生表情的捏脸素材排在最后；不备的话第一次显示时要在主线程现算
+        for face, drop in WORK_FACES:
+            prewarmer.request_cheek(alias_name(face, drop))
         same = [k for k in self._v3_renderers if k[0] == key[0]]
         while len(same) > RENDERER_CACHE:  # 每侧最多两份（两种尺寸/DPR）；另一侧靠闲置释放
             old = same.pop(0)
@@ -387,7 +390,12 @@ class V3PetWindow(PetWindow):
             self._v3_register(key, renderer)
         prewarmer = self._v3_prewarmers[key]
         prewarmer.collect()
-        if not prewarmer.side_ready(self._v3_settings.expression):
+        expression = self._v3_settings.expression
+        if not prewarmer.side_ready(expression):
+            # 缓存着的另一侧不一定备过现在这张脸（工作小动作的派生表情、被淘汰的帧）：补请求，否则一直换不过去
+            prewarmer.request(expression, (1.0, BLINK_LEVELS[0]))
+            prewarmer.request_cheek(expression)
+            self._v3_side_blink = None  # 眨眼途中换了没备好的表情：备好后重新眨，不在睁眼时直接换
             return
         a = self._v3_animator
         if self._v3_side_blink is None:

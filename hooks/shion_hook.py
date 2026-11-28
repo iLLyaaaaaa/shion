@@ -516,7 +516,8 @@ def main() -> None:
     if name == "PostToolUseFailure":
         # 不是检查点：实测（2.1.289）CC 不理会 PostToolUseFailure 返回的 continue=false，中断标记留给下一个检查点
         if data.get("is_interrupt"):
-            request("/event", {"type": "tool_done", **meta})  # 用户在 CC 里按了 Esc：工具结束，不算出错
+            # 用户在 CC 里按了 Esc：工具结束，不算出错；带标记，诗音也不为它庆祝
+            request("/event", {"type": "tool_done", **meta, "interrupted": True})
             return
     if can_launch:
         ensure_running()
@@ -550,6 +551,8 @@ def main() -> None:
     payload = {"type": etype, **meta}
     if detail is not None:
         payload["detail"] = detail[:MAX_DETAIL]
+    if name == "PreToolUse" and data.get("tool_name") == "AskUserQuestion":
+        payload["waits_user"] = True  # 在等用户回答，不是工具跑得久；只发标记，不发工具名和问题
     request("/event", payload)
     if name == "UserPromptSubmit":
         text = take_feedback(session)
