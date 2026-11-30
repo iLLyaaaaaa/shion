@@ -35,6 +35,7 @@ She doesn't read your code, doesn't go online, and doesn't chat with the AI on y
 - **Plan and completion reminders**: she sends you back to the session to read the plan or reply
 - **Several sessions at once**: when more than one Claude Code session is working, Stop, Interrupt now, Nice work and Something's wrong... in **Work remote** open a submenu so you can pick one session (or **All**). Sessions are named after their project folder; two sessions in the same project also show the first few characters of their first message
 - **Disable integration temporarily**: right-click → **AI connections** → **Claude Code** → **Disable integration temporarily**. While it's off, Shion shows no panels and Claude Code handles permission requests itself; turn it back on at any time
+- **Connection check-up**: right-click → **AI connections** → **Connection check-up** shows the Claude Code connection, the last message received, the chat link, ChatGPT observation (when installed), the local ports, stamina data and Start with Windows, one line each. Opening or rechecking it changes no settings and sends nothing over the network; something changes only when you click a button on it. Shion also runs the check once after the first successful connection in each run and speaks up only if something needs a look
 - **No slowdown when Shion isn't running**: hooks notice right away and hand control straight back to Claude Code, with no waiting
 
 ### Claude Desktop chat
@@ -50,6 +51,7 @@ She doesn't read your code, doesn't go online, and doesn't chat with the AI on y
 ### Task chips
 
 - Chips beside Shion show Claude Code, Claude Desktop chat, and ChatGPT (Codex) tasks. Yellow means waiting, a blue dot means working, and a green check means finished. A working Claude Code chip shows the current action or a short task summary when available. Hover to see its session and more detail.
+- When Claude Code keeps a task list, the first line of its chip shows the current task's title, with progress such as `2/5` on the right. Hover to see up to 12 tasks (done, current, not started) and the number of subagents running. This works with the `claude` command in a terminal and with the Code tab of Claude Desktop; lists made with `TodoWrite` are not supported. The desktop list relies on internal tools of the app, so an app update may stop progress from showing
 - Click a finished chip to dismiss it, or use **Clear all** when it appears. Click **+N** to see the rest. A waiting Claude Code chip can bring its permission or checkpoint panel to the front. For a plan awaiting review, click the chip to dismiss the reminder.
 - Turn chips on or off under right-click → **Settings** → **Show task chips**. **Status only (hide details)** hides task content.
 
@@ -204,6 +206,7 @@ The ChatGPT integration is installed separately: right-click → **AI connection
 - Everything stays on your machine: the local server listens on `127.0.0.1` only and rejects requests from web pages
 - **No external network connections, no uploads, no AI model calls**; hooks communicate over localhost
 - Shion receives hook events, including action details for permission requests. Ordinary activity uses short summaries; details such as file names can appear in local logs. Code files and conversation transcripts are not saved
+- To show task progress, Shion also receives Claude Code's task and subagent events. She only observes them and never blocks or changes anything. Task titles (up to 80 characters), task and subagent IDs and the subagent type go only to Shion on your machine; task descriptions are not sent. Titles are kept in memory only, never in logs or save data. With **Status only (hide details)** on, titles are not sent, and turning it on clears the titles already held
 - **Status only (hide details)** hides activity details and omits them from new event log entries; existing logs remain. Permission panels still show the action you need to approve
 - Hooks and Shion authenticate each other with a one-time token (a new one every time Shion starts), and the local port is bound exclusively, to stop other programs on your PC from pretending to be Shion or a hook
 - When several Claude Code sessions run in the same project, Shion keeps the first few characters of each session's first message in memory, only to tell them apart in the menu. They are not logged or saved and are gone when she quits; with **Status only (hide details)** on, hooks don't send them at all
