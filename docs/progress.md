@@ -4,6 +4,24 @@
 
 ## 当前状态总览
 
+### 2026-11-30 诗音 3.4.0-S3 · 连接体检（分支 `feature/v34`，未推送，待用户审）
+
+- 依据 `docs/v34-plan.md` S3。用户说计划已够细，直接实现，没出计划模式方案。
+- `shion/health.py`（纯逻辑）：`HealthInputs` → `run_checks()` 七项，固定顺序：Claude Code 连接、最近一次收到 CC 事件、聊天联动、ChatGPT 观察（只在已安装或记录读不了时出现）、本机端口、体力数据、开机自启。等级 ✅ / ℹ️ / ⚠️ / ❌；**ℹ️ 不算问题**（从没收到事件、聊天未配置、体力还没送来、自启关着），这样刚连上时自动体检不会误报。"多久以前"沿用 7 天额度的规则（5 分钟内"刚刚"，分钟 / 48 小时内小时 / 天）。
+- `shion/health_ui.py`：`HealthPanel`，风格同 `ConnectionPanel`（无边框、置顶、不抢焦点、按钮只认鼠标），底部「重新检查」「关闭」。行内按钮列宽取最宽按钮，没按钮的行文字跨两列。
+- `shion/controller.py`：右键「AI 连接」子菜单末尾加「连接体检」；打开、重新检查、切语言都现场检查一次。采集只读：`connection.inspect()`、`startup.inspect()`（注册表只读）、`chatgpt.connection_state()` 和观察端线程是否活着、本进程 `ShionServer` 线程是否活着 + `start_linked` 结果（`app.py` 把 `server` / `link_status` / `port` 交给 controller），**不发任何请求**。最近事件、聊天调用、体力数据时间只在内存（体力数据没收到时退回存档里已有的 `seven_day_last.at`）。
+- 按钮只走现有代码：未连接 →「连接」打开现有连接说明面板（先说明要改哪个文件），选完回到体检面板；stale / error →「重新连接」调 `reconnect()`；聊天 →「连接聊天」调 `manage_desktop_chat()`（会弹文件框，所以先把体检面板让开）；自启 → `set_startup()`。授权面板弹出时体检面板让开；退出、销毁时一起收。
+- 自动体检：**本次启动第一次**连接成功（引导、菜单连接、重新连接、体检面板里连接都算）后跑一次；全部正常不出声；有 ⚠️ / ❌ 时等当前气泡说完再说"连接体检发现 n 项……点我打开"（遵守静音），这句气泡显示期间点诗音打开面板。从体检面板点的连接不再额外说这句（面板已经开着）。没有加存档字段。
+- 三语文案 28 个 `health_*` 键；zh 自启按钮用"关掉"，避免和底部"关闭"重名（截图自查时发现）。
+- 截图：`python -m shion --snapshot x.png --panel health-ok|health-warn|health-error [--lang en|ja]`，用合成数据，不读本机配置。三语 × 三种都看过，在 `build/v34-s3/`，不提交。自查时修了一处：行内按钮在加进面板前量宽度，样式表还没生效，文字被按钮压住，改成先挂到面板上再量。
+- `docs/spec.md` 加"连接体检（v3.4）"一节。
+- 测试：新增 `tests/test_health.py`（38 条）：每项各状态的等级和按钮、三语文案无残留占位、打开和重新检查不写任何文件和注册表、四种按钮各走现有代码、首次连接成功后有问题才说并能点开、只自动一次。
+- 改了两处旧菜单基线：`test_controller::test_menu_contents`、`test_menu_layout` 的「AI 连接」子菜单多了"连接体检"。另外 `test_menu_layout` 有 4 条**在 S2 的 HEAD 上就失败**（用 `git archive HEAD` 的干净副本确认过）：S1 在 stale 时加了"重新连接"菜单项，但没更新这两处基线（S1 当时没跑这个文件）。这次一起改了，只改测试。
+- 相关文件（`test_health`、`test_connection_ui`、`test_reconnect_ui`、`test_lines`、`test_controller`、`test_menu_layout`、`test_connection_config`、`test_startup`、`test_chatgpt_ui`）一起跑（`PYTHONUTF8=1`，主目录 `.venv` 的 Python，日志 `build/v34-s3/related.log`）：`2 failed, 289 passed in 111.41s`。2 条失败（`test_connection_ui::test_menu_startup_toggle_repair_and_error`、`::test_source_startup_command_runs_from_unrelated_workdir`）是 worktree 没有 `.venv` 的已知项；临时建 `.venv` junction 只重跑这 2 条：`2 passed in 8.59s`（`build/v34-s3/rerun-with-venv.log`），junction 随后已解除（只删链接，目标还在）。没跑全仓。
+- 踩坑：又一次在 Bash 里留了没有输入源的 `cat > 文件`，整条命令挂住（2026-11-27 记过同一个坑），停掉后改用 Write 写补丁脚本；误建在临时目录上层的空文件已删。
+- 未完成人工验收（S4 统一，`docs/v34-plan.md` S4 第 7 条）：真机打开体检，各项显示正确；故意断开连接后显示 ❌，点按钮能修好；改坏开机自启路径后显示 ⚠️，点修复。
+- 下一步：用户审 S3；通过后进 S4 收尾。
+
 ### 2026-11-30 诗音 3.4.0-S2 · 任务进度芯片（方案 A）（分支 `feature/v34`，未推送，待用户审）
 
 - 依据 `docs/v34-plan.md` S2（含 S0 调整），计划模式方案用户已批准；批准时加了两条：tool_done 附带的 `task` 不管事件后来怎么改写都要应用（否则桌面端 `advance` 会永久错一格）；打开隐私模式时真的清掉标题。
@@ -16,7 +34,7 @@
 - 测试：新增 `tests/test_task_progress.py`（27 条）。相关文件（`test_task_progress`、`test_task_board`、`test_task_chips`、`test_task_events`、`test_lines`、`test_controller`、`test_budget_ui`、`test_scheduler_review`）一起跑（`PYTHONUTF8=1`，用主目录 `.venv` 的 Python，日志 `build/v34-s2/related.log`）：`288 passed in 250.68s`。没跑全仓。
 - 踩坑：Bash 工具里 heredoc 写含 `\n` 的 Python 补丁会被改坏，补丁脚本改用 Write 写到 scratchpad 再运行。截图 demo 第一次先完成再建后面的任务，按设计变成了新清单（1/1），是 demo 写法问题。
 - 未完成人工验收（S4 统一真机验收，见 `docs/v34-plan.md` S4 第 2～5 条）：终端 `claude` 和桌面端 Code 标签各建一次多项清单；子代理 ×1 出现和消失；隐私模式只剩数字；不建清单的对话和 3.3 一样。桌面端 `items` 有一项状态不认识时整张丢掉（S1 记录），留意清单突然不显示。
-- 下一步：用户审 S2；通过后进 S3 连接体检（先在计划模式出方案）。
+- 下一步：用户审 S2（2026-11-30 已审过，通过）。
 
 ### 2026-11-30 诗音 3.4.0-S1 · hook 与服务端（分支 `feature/v34`，未推送）
 

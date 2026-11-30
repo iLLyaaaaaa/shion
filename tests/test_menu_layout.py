@@ -98,7 +98,7 @@ def test_toggles_stay_checkable_and_reflect_state(env):
 @pytest.mark.parametrize("state,expected", [
     ("disconnected", ACTIONS[:2]),
     ("connected", ACTIONS),  # 已连接也能打开连接面板查看配置
-    ("stale", ACTIONS),
+    ("stale", ("connection_reconnect",) + tuple(ACTIONS)),  # 3.4 S1：stale 时多一项一键重新连接
     ("error", ACTIONS),
 ])
 @pytest.mark.parametrize("lang", LANGS)
@@ -108,7 +108,7 @@ def test_ai_menu_claude_items_follow_connection_state(env, state, expected, lang
     ui = env.ctl.lines.ui
     menu = env.ctl.build_menu()
     status = claude_status(ui, state)
-    assert titles(sub(menu, "menu_ai", env.ctl)) == [ui("menu_claude"), ui("desktop_menu")]  # 没启用 ChatGPT：只有 Claude Code
+    assert titles(sub(menu, "menu_ai", env.ctl)) == [ui("menu_claude"), ui("desktop_menu"), ui("health_menu")]  # 没启用 ChatGPT：只有 Claude Code
     claude = ai_sub(menu, "menu_claude", env.ctl)
     rows = [ui("menu_link_connection", state=ui("connection_" + state)), ui("menu_link_activity", state=ui("activity_link_idle"))]
     assert shape(claude) == [el(claude, r, 360) for r in rows] + ["-"] + [ui(k) for k in expected]
@@ -125,9 +125,11 @@ def test_connection_detail_tooltip_stays_on_last_connection_item(env):
     menu = env.ctl.build_menu()
     items = [a for a in ai_sub(menu, "menu_claude", env.ctl).actions() if not a.isSeparator()]
     # detail 只挂在“最后添加的连接项”：断开（状态行、开关不抢它）
-    assert [a.toolTip() == "路径失效的详细说明" for a in items] == [False] * 4 + [True]
-    assert items[4].text() == env.ctl.lines.ui("link_remove")
-    assert all(a.toolTip() in ("", a.text()) for a in items[2:4])  # 操作项没有自定义 tooltip
+    # 3.4 S1：stale 时多一项“重新连接”，在“连接 / 查看配置”前面
+    assert [a.toolTip() == "路径失效的详细说明" for a in items] == [False] * 5 + [True]
+    assert items[2].text() == env.ctl.lines.ui("connection_reconnect")
+    assert items[5].text() == env.ctl.lines.ui("link_remove")
+    assert all(a.toolTip() in ("", a.text()) for a in items[2:5])  # 操作项没有自定义 tooltip
     assert all(a.toolTip() in ("", a.text()) for a in menu.actions() if a.menu() is None and a.isEnabled())
     fake_connection(env.ctl, "disconnected", "还没连接")
     menu = env.ctl.build_menu()
@@ -227,7 +229,7 @@ def test_chatgpt_status_line_and_submenu_only_when_present(env, tmp_path, lang):
     ui = ctl.lines.ui
     plain = ctl.build_menu()
     before = titles(plain)
-    assert not any("ChatGPT" in t for t in before) and titles(sub(plain, "menu_ai", ctl)) == [ui("menu_claude"), ui("desktop_menu")]
+    assert not any("ChatGPT" in t for t in before) and titles(sub(plain, "menu_ai", ctl)) == [ui("menu_claude"), ui("desktop_menu"), ui("health_menu")]
     ctl.chatgpt = ChatGPTConnection(tmp_path / "data", tmp_path / "codex")
     menu = ctl.build_menu()
     top = [a for a in menu.actions() if not a.isSeparator()]
@@ -241,7 +243,7 @@ def test_chatgpt_status_line_and_submenu_only_when_present(env, tmp_path, lang):
     assert chatgpt_line.text() in (expected, menu.fontMetrics().elidedText(expected, Qt.ElideRight, 240))
     assert ui("activity_link_rounds", count=0) not in chatgpt_line.text()
     assert "\n" not in chatgpt_line.text() and menu.fontMetrics().horizontalAdvance(chatgpt_line.text()) <= 240
-    assert titles(sub(menu, "menu_ai", ctl)) == [ui("menu_claude"), ui("menu_chatgpt"), ui("desktop_menu")]  # Claude Code 在前，ChatGPT 在后
+    assert titles(sub(menu, "menu_ai", ctl)) == [ui("menu_claude"), ui("menu_chatgpt"), ui("desktop_menu"), ui("health_menu")]  # Claude Code 在前，ChatGPT 在后
     chat = ai_sub(menu, "menu_chatgpt", ctl)
     assert [a.isEnabled() for a in chat.actions() if not a.isSeparator()] == [False, False, True, True, True]
     assert titles(chat)[1] == el(chat, ui("menu_link_activity", state=ui("activity_link_none")), 360)  # 活动：—

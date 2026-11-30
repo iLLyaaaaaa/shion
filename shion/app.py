@@ -219,6 +219,7 @@ def run() -> int:
                          usage_enabled=lambda: data.usage_enabled, budget_policy=controller.budget_policy)
     # 绑定成功才写令牌；端口被占时不写，hook 就不会去连占着端口的进程
     link_status = start_linked(server, directory)
+    controller.link_server, controller.link_status, controller.link_port = server, link_status, port  # 连接体检只读
     app.aboutToQuit.connect(lambda: stop_linked(server, directory))  # 先删令牌、停服务，再写存档
     app.aboutToQuit.connect(controller.sync_budget_save)
     app.aboutToQuit.connect(scheduler.flush)
@@ -699,6 +700,24 @@ def snapshot_icon_preview(out: str) -> int:
     return 0
 
 
+HEALTH_PANEL_KINDS = ("health-ok", "health-warn", "health-error")
+
+
+def health_demo_inputs(kind: str):
+    """体检面板截图用的合成输入：全部正常 / 有警告 / 有错误。不读本机任何配置。"""
+    from shion.health import HealthInputs
+    now = 2_000_000_000.0
+    if kind == "health-ok":
+        return HealthInputs(now=now, claude_state="connected", last_cc_event=now - 40, chat_configured=True,
+                            last_chat_event=now - 3 * 3600, chatgpt_state="installed", chatgpt_listening=True,
+                            chatgpt_port=47614, stamina_at=now - 12 * 60, startup_state="enabled")
+    if kind == "health-warn":
+        return HealthInputs(now=now, claude_state="stale", last_cc_event=None, chat_configured=False,
+                            stamina_at=None, startup_state="stale")
+    return HealthInputs(now=now, claude_state="disconnected", link_status="port_busy", chat_configured=True,
+                        chatgpt_state="error", startup_state="disabled", stamina_at=now - 3 * 86400)
+
+
 def render_snapshot_panel(kind: str, text: str = "git status", lang: str = "zh",
                           more: int = 0, expand: bool = False, with_pet: bool = False,
                           *, scale: int = 1, fixed_scene: bool = False) -> QImage:
@@ -775,6 +794,15 @@ def render_snapshot_panel(kind: str, text: str = "git status", lang: str = "zh",
         path = str(user_settings_path()).replace("\\", "\\\u200b").replace("/", "/\u200b")
         panel.open({"title": ui("connection_title"), "body": ui("connection_explain", path=path),
                     "connect": ui("connection_accept"), "later": ui("connection_later")}, body)
+        img = panel.grab().toImage()
+    elif kind in HEALTH_PANEL_KINDS:
+        from shion.health import run_checks
+        from shion.health_ui import HealthPanel
+        panel = HealthPanel(family)
+        panel.show_items(run_checks(health_demo_inputs(kind), ui),
+                         {"title": ui("health_title"), "recheck": ui("health_recheck"), "close": ui("health_close")})
+        panel.follow(body)
+        panel.show()
         img = panel.grab().toImage()
     elif kind == "about":
         from PySide6.QtWidgets import QMessageBox

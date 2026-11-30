@@ -50,6 +50,8 @@ from shion.limits import Limits, clean_last
 from shion.v3_display import pick_screen_rect
 from shion.task_board import BoardInputs, TaskBoard
 from shion.task_chips import TaskChips
+from shion.health import (ACT_CHAT_CONNECT, ACT_CONNECT, ACT_RECONNECT, ACT_STARTUP_OFF, ACT_STARTUP_ON,
+                          HealthInputs, HealthItem, problems, run_checks)
 
 log = logging.getLogger("shion.controller")
 
@@ -147,6 +149,18 @@ class PetController(QObject):
         self._connection_onboarding = False
         self._connection_waiting = False
         self._connection_reconnect = False  # 启动时发现连接失效（如升级后事件变多）：面板改成“重新连接”
+        # 3.4 连接体检：只读；下面的时间都是本次启动以来、只在内存（Unix 秒）
+        self._health_panel = None
+        self._health_return = False  # 从体检面板点“连接”去了连接面板，选完回到体检面板
+        self._health_auto_done = False  # 本次启动第一次连接成功后自动体检过了
+        self._health_notice: Optional[int] = None  # 自动体检发现的问题数，等气泡空出来再说
+        self._health_offer = False  # 诗音正在说体检提示：点她打开面板
+        self._last_cc_event_at: Optional[float] = None
+        self._last_chat_event_at: Optional[float] = None
+        self._last_limits_at: Optional[float] = None
+        self.link_port = 47613  # app 启动服务后改成实际端口和 start_linked 的结果
+        self.link_status = "ok"
+        self.link_server = None
         self.menu_content = MenuContent()
         self._autostart = autostart
         self._now_fn = now_fn
@@ -440,6 +454,7 @@ class PetController(QObject):
                 self.say(self.v2.text(self.lines.ui), priority=Priority.HIGH, category="v2_observation")
             self._sync_observation_hint()
         self._sync_connection_prompt()
+        self._try_health_notice()
         action = self._idle.step(
             self.window.monotonic_time(), self.state.can_idle(now)
             and not (self.v2.core.enabled and self.v2.display and self.v2.display.priority < 5)
@@ -586,6 +601,8 @@ class PetController(QObject):
             self._crumbs.follow(self._mouth_anchor())
         if self._connection_panel is not None and self._connection_panel.isVisible():
             self._connection_panel.follow(self.window.body_rect())
+        if self._health_panel is not None and self._health_panel.isVisible():
+            self._health_panel.follow(self.window.body_rect())
 
     # ------------------------------------------------------------ 手势
     def _on_pressed(self) -> None:
@@ -609,6 +626,9 @@ class PetController(QObject):
         if self._weekly_offer is not None:
             self._weekly_offer = None
             self.open_weekly(True)
+            return
+        if self._health_offer:
+            self.open_health()
             return
         self.window.stop_motion()
         self._on_pressed()
@@ -762,6 +782,7 @@ class PetController(QObject):
         if self._connection_panel is not None and self._connection_panel.isVisible():
             self._connection_panel.refresh(self._connection_texts())
             self._connection_panel.follow(self.window.body_rect())
+        self.refresh_health()
         self.scheduler.mark_dirty(self._now())
         self.sync()
         self._sync_permission()
@@ -922,7 +943,7 @@ class PetController(QObject):
 
     def _dialog_windows(self):
         return (self._dialogue, self._input_panel, self._perm_panel, self._about, self._connection_panel,
-                self._observation_hint, self._weekly_window)
+                self._observation_hint, self._weekly_window, self._health_panel)
 
     def _apply_topmost(self) -> None:
         if self.state.save.always_on_top:
@@ -1007,6 +1028,7 @@ class PetController(QObject):
         meta：hook 附带的会话信息 {"session", "tool_id", "proc"}（server.parse_meta 已校验）。
         """
         if etype == "chat_event" and meta:
+            self._last_chat_event_at = self._now().timestamp()
             stamp = self.window.monotonic_time()
             notice = self.chat_activity.receive(meta["event"], meta["client"], stamp)
             self.task_board.note_chat(notice, task_name=detail, private=self.state.save.privacy_mode, now=stamp)
@@ -1022,6 +1044,7 @@ class PetController(QObject):
                 self.say_text(text, priority=priority, category="desktop_chat")
             self.sync()
             return
+        self._last_cc_event_at = self._now().timestamp()  # 连接体检用：收到过就算，不管后面是否丢掉
         if not self.hub.link_enabled:
             return  # 临时关闭联动：服务线程刚放进来的事件也丢掉，不补播
         if etype in ("stop", "plan_ready"):
@@ -1062,6 +1085,7 @@ class PetController(QObject):
             return
         if etype == 'usage_limits':
             self.limits.update(meta, self._now().timestamp())
+            self._last_limits_at = self._now().timestamp()
             peak_changed = dirty = False
             seven = meta.get('seven_day')
             stamp = self._now().timestamp()
@@ -1657,6 +1681,8 @@ class PetController(QObject):
             self._dialogue.hide()
         if self._connection_panel is not None:
             self._connection_panel.hide()
+        if self._health_panel is not None:
+            self._health_panel.hide()
         if panel is None:
             family = self.bubble.font_family if self.bubble is not None else "Consolas"
             panel = self._perm_panel = PermissionPanel(family, clock=self.window.monotonic_time)
@@ -1780,7 +1806,7 @@ class PetController(QObject):
         self._foreground.stop()
         self.state.cancel_snack()
         for panel in (self._perm_panel, self._input_panel, self._dialogue, self._crumbs, self._connection_panel,
-                      self._observation_hint, self._checkpoint, self._task_chips):
+                      self._observation_hint, self._checkpoint, self._task_chips, self._health_panel):
             if panel is not None:
                 panel.hide()
                 panel.setParent(None)
@@ -1790,6 +1816,7 @@ class PetController(QObject):
         self._connection_panel = None
         self._observation_hint = None
         self._checkpoint = self._task_chips = None
+        self._health_panel = None
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def quit(self) -> None:
@@ -1803,7 +1830,8 @@ class PetController(QObject):
         self._foreground.stop()
         self.window.stop_motion()
         self.state.cancel_snack()
-        for panel in (self._dialogue, self._crumbs, self._connection_panel, self._observation_hint):
+        for panel in (self._dialogue, self._crumbs, self._connection_panel, self._observation_hint,
+                      self._health_panel):
             if panel is not None:
                 panel.hide()
         if self._perm_panel is not None:
@@ -2069,6 +2097,7 @@ class PetController(QObject):
         self._connection_onboarding = False
         self._connection_waiting = False
         self._connection_reconnect = False
+        ok = False
         if connect:
             try:
                 result = self.connection.connect(self.lines.lang)
@@ -2076,8 +2105,15 @@ class PetController(QObject):
                 if result.backups:
                     message += "\n" + self.lines.ui("connection_backups", paths="\n".join(map(str, result.backups)))
                 self.say(message, priority=Priority.HIGH, category="connection")
+                ok = True
             except (ValueError, OSError) as exc:
                 self.say(self.lines.ui("connection_failed", error=str(exc)), priority=Priority.HIGH, category="connection")
+        if self._health_return:
+            self._health_return = False
+            self.open_health()
+        elif ok and not self._health_auto_done:
+            self._health_auto_done = True
+            self._auto_health_check()
 
     def reconnect(self) -> None:
         """菜单里的一键重新连接：和面板里点“重新连接”一样（合并写入、有备份）。"""
@@ -2100,6 +2136,110 @@ class PetController(QObject):
             self.startup.set_enabled(enabled)
         except (ValueError, OSError) as exc:
             self.say(self.lines.ui("startup_failed", error=str(exc)), priority=Priority.HIGH, category="startup")
+
+    # ------------------------------------------------------------ 连接体检（3.4，只读）
+    def health_inputs(self) -> HealthInputs:
+        """现场采一份体检输入。只读：读配置、读注册表、看本进程的服务对象；不写文件、不联网。"""
+        now = self._now().timestamp()
+        try:
+            claude = self.connection.inspect()
+            claude_state, claude_detail = claude.state, claude.detail
+        except Exception as exc:  # 体检本身不能因为读配置出错而打不开
+            claude_state, claude_detail = "error", str(exc)
+        try:
+            startup_state, startup_error = self.startup.inspect(), ""
+        except OSError as exc:
+            startup_state, startup_error = "error", str(exc)
+        chatgpt_state = chatgpt_port = chatgpt_listening = None
+        if self.chatgpt is not None:
+            chatgpt_state = self.chatgpt.connection_state()
+            observer = getattr(self.chatgpt, "server", None)
+            if observer is not None:
+                chatgpt_port = observer.server.server_address[1]
+                chatgpt_listening = observer.thread.is_alive()
+            elif chatgpt_state == "installed":
+                chatgpt_listening = False
+        server = self.link_server
+        if server is not None:
+            listening = server._httpd is not None and server._thread is not None and server._thread.is_alive()
+            port = server.port
+        else:
+            listening, port = self.link_status == "ok", self.link_port
+        stamina_at = self._last_limits_at
+        if stamina_at is None:
+            stamina_at = clean_last(self.state.save.seven_day_last).get("at")
+        return HealthInputs(
+            now=now, claude_state=claude_state, claude_detail=claude_detail, link_enabled=self.hub.link_enabled,
+            last_cc_event=self._last_cc_event_at, chat_configured=self.desktop_connection.receipt.exists(),
+            last_chat_event=self._last_chat_event_at, chatgpt_state=chatgpt_state,
+            chatgpt_listening=chatgpt_listening, chatgpt_port=chatgpt_port, link_port=port,
+            link_status=self.link_status, link_listening=listening, stamina_at=stamina_at,
+            startup_state=startup_state, startup_error=startup_error)
+
+    def health_items(self) -> list[HealthItem]:
+        return run_checks(self.health_inputs(), self.lines.ui)
+
+    def _health_texts(self) -> dict[str, str]:
+        ui = self.lines.ui
+        return {"title": ui("health_title"), "recheck": ui("health_recheck"), "close": ui("health_close")}
+
+    def open_health(self) -> None:
+        """打开（或刷新）体检面板：每次都现场检查一次。"""
+        self._health_offer = False
+        if self._health_panel is None:
+            from shion.health_ui import HealthPanel
+            family = self.bubble.font_family if self.bubble is not None else "Consolas"
+            self._health_panel = HealthPanel(family)
+            self._health_panel.action_clicked.connect(self._health_action)
+            self._health_panel.recheck_clicked.connect(self.refresh_health)
+        self._health_panel.show_items(self.health_items(), self._health_texts())
+        self._health_panel.follow(self.window.body_rect())
+        self._health_panel.show()
+
+    def refresh_health(self) -> None:
+        if self._health_panel is not None and self._health_panel.isVisible():
+            self._health_panel.show_items(self.health_items(), self._health_texts())
+            self._health_panel.follow(self.window.body_rect())
+
+    def _health_action(self, action: str) -> None:
+        """面板上用户点的按钮。只走现有代码：连接面板、一键重新连接、连接聊天、开机自启。"""
+        if action == ACT_CONNECT:
+            # 未连接：走现有的连接说明面板（先说明要改哪个文件），选完回到体检面板
+            self._health_panel.hide()
+            self._health_return = True
+            self.open_connection()
+            return
+        if action == ACT_RECONNECT:
+            self._health_return = True
+            self.reconnect()
+            return
+        if action == ACT_CHAT_CONNECT:
+            # 现有流程会弹文件选择框；先让开，免得置顶面板挡住它
+            self._health_panel.hide()
+            self.manage_desktop_chat()
+            self.open_health()
+            return
+        if action in (ACT_STARTUP_ON, ACT_STARTUP_OFF):
+            self.set_startup(action == ACT_STARTUP_ON)
+        self.refresh_health()
+
+    def _auto_health_check(self) -> None:
+        """第一次连接成功后体检一次：全部正常不打扰；有 ⚠️ / ❌ 等气泡空出来再说一句，点诗音打开面板。"""
+        found = problems(self.health_items())
+        self._health_notice = len(found) if found else None
+
+    def _try_health_notice(self) -> None:
+        if self._health_offer and self.window.monotonic_time() >= self._speech.until:
+            self._health_offer = False
+        if (self._health_notice is None or self._menu_open or self.hub.permissions.pending()
+                or self.window.monotonic_time() < self._speech.until):
+            return
+        count, self._health_notice = self._health_notice, None
+        if self._health_panel is not None and self._health_panel.isVisible():
+            return
+        if self.say_text(self.lines.ui("health_notice", count=count), priority=Priority.MEDIUM,
+                         category="health"):
+            self._health_offer = True
 
     # ------------------------------------------------------------ 菜单
     def _mouth_anchor(self) -> QPoint:
@@ -2382,6 +2522,8 @@ class PetController(QObject):
         else:
             desktop.addAction(ui("desktop_connect")).triggered.connect(lambda: self.manage_desktop_chat())
         desktop.addAction(ui("desktop_copy")).triggered.connect(self.copy_desktop_preference)
+        ai_menu.addSeparator()
+        ai_menu.addAction(ui("health_menu")).triggered.connect(self.open_health)
 
         self._add_settings_menu(menu)
 

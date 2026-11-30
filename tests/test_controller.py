@@ -217,7 +217,7 @@ def test_menu_contents(env):
         "表情", "活跃度", "动作", "大小", "置于最上层", "松手后落到任务栏"]
     assert menu_tree(find_action(menu, "AI 连接").menu()) == [
         ("Claude Code", ["连接：未连接", "活动：空闲", "-", "连接 / 查看配置", "临时关闭联动"]),
-        ("Claude 桌面版", ["连接聊天", "复制个人偏好"])]
+        ("Claude 桌面版", ["连接聊天", "复制个人偏好"]), "-", "连接体检"]
     assert [a.text() for a in find_action(menu, "设置").menu().actions()] == [
         "显示任务标签", "工作时的小动作", "语言", "开机自启", "统计用量", "新会话默认预算",
         "按 token 计，可能略超（约两次请求）", "CC 每日总计",
