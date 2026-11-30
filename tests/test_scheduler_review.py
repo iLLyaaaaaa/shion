@@ -263,6 +263,10 @@ def test_disabled_matches_a55825f_menu_status_and_counts(env, tmp_path, lang):
         for key in ("budget_default", "budget_default_note", "budget_daily", "budget_daily_note"):
             budget_action, = [item for item in settings["children"] if item["text"] == ctl.lines.ui(key)]
             settings["children"].remove(budget_action)
+        ai = next(item for item in structure if item["text"] == ctl.lines.ui("menu_ai"))
+        separator, health = ai["children"][-2:]
+        assert health["text"] == ctl.lines.ui("health_menu") and separator["text"] == ""
+        del ai["children"][-2:]  # ... and the 3.4 connection check-up entry with its separator.
         menu = json.dumps(structure, ensure_ascii=False, sort_keys=True)
         trace.append({"stage": stage, "menu_sha256": sha256(menu.encode("utf-8")).hexdigest(),
                       "status": ctl.status_text(), "chatgpt_status": ctl.chatgpt.status(ctl.lines.ui),
