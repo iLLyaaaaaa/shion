@@ -71,5 +71,9 @@ TaskCreated 和 TaskCompleted 的键完全一样：
 2. 当前任务：优先 PostToolUse TaskUpdate 的 `statusChange`；S1 要决定是否为此加 matcher。
 3. 清单跨轮、跨压缩延续，ID 在会话内唯一——"新清单"的判定需要按这个事实重写（计划 S2 原文"全部完成后再来新的 TaskCreated 视为新清单"要改）。
 4. SubagentStop 可能没有 Start、`agent_type` 可能为空；计数必须防负。
-5. **风险，未验证**：在 Claude 桌面端 Code 标签里，本会话的工具列表没有 TaskCreate / TodoWrite，桌面端用自己的任务清单工具代替（这条是做探针的会话自己看到的，不是探针记录）。如果桌面端会话都这样，桌面端用户就收不到 TaskCreated，芯片也就不会有进度；终端里的 `claude` 才有。S1 开始前建议用户在桌面端手动确认一次。
+5. **风险**：在 Claude 桌面端 Code 标签里，本会话的工具列表没有 TaskCreate / TodoWrite，桌面端用自己的任务清单工具代替（这条是做探针的会话自己看到的，不是探针记录）。如果桌面端会话都这样，桌面端用户就收不到 TaskCreated，芯片也就不会有进度；终端里的 `claude` 才有。
+   - **桌面端手动试验（2026-11-30）**：用户在桌面端 Code 标签里对 `build/probe-task-events/proj` 跑了一次任务清单。之后 `events.jsonl` 仍是无头运行留下的 40 条，最后修改时间停在无头运行结束时，**一条新记录都没有**：没有 TaskCreated、TaskCompleted，也没有 PostToolUse（TaskUpdate / TodoWrite / Read / Glob / Grep 都没有）。本机只有这一个探针目录。
+   - 用的是什么工具名，从日志答不了：一条记录都没有；而且探针本来就不记 `tool_name` 的值，只记长度和 `tool_input` 的键。
+   - 原因有两种可能，现有数据分不开：(a) 桌面端的任务清单根本不走 TaskCreate / TaskUpdate（与上面看到的工具列表一致）；(b) 桌面端这次没加载项目里的 `.claude/settings.json` hook。如果那次会话里 Claude 读过文件（Read / Glob / Grep），那么连这几个工具的 PostToolUse 也没记到，更像是 (b)；没读过就分不出。
+   - 现阶段结论：**桌面端 Code 标签下，没有证据表明诗音能收到任务事件**。S1 之前要先分清 (a)/(b)：例如在同一目录的桌面端会话里让 Claude Read 一个文件，看有没有 PostToolUse 记录。
 6. hook 的执行顺序与并行：同一批工具调用的 PostToolUse 顺序不固定，全部按 ID 处理。
