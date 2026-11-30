@@ -4,6 +4,16 @@
 
 ## 当前状态总览
 
+### 2026-11-30 诗音 3.3.1-B · 替换器收进仓库并显示占用进程（未发布）
+
+- 依据 `docs/v331-plan.md` 第 B 部分。替换器收进 `tools/replacer/`：`replace_when_idle.py`（以 3.2.0 那份为底参数化：`--version/--source/--target/--evidence`，可选 `--manifest/--data/--wait`，新增 `--write-manifest` 生成源目录哈希清单）、`make_cmd.py`（把模板渲染成 `build/<版本>/start_replacer.cmd`，只替换占位，拒绝 cmd 会解释的字符，统一 CRLF）、`start_replacer.cmd.template`。备份、回滚、哈希校验、锁文件逻辑不变；不强制结束进程，末尾保留 `pause`；仓库里没有个人路径。
+- 等待时按类型显示占用进程（本体 / 聊天联动 / Codex 观察端 / hook / 未知），带 PID 或父进程名和处理办法，不打印命令行；进程情况变化时才打印，另外每 30 秒一行进度；存在不到 5 秒的 hook 照样等，但不显示。超时时 `status.json` 的 `stopped` 里带 `processes`。
+- **连续 2 次检查（间隔 2 秒）都没有进程才算退出**，替换前的两次检查也一样，避免落在两次 hook 的间隙里、改名时撞上占用。进程和父进程名一次 `Win32_Process` 查询取完；`__main__` 开头对 stdout/stderr 设 `errors="replace"`（`-I` 忽略 PYTHONIOENCODING）。
+- 测试：新建 `tests/test_replacer.py`，39 条通过，只跑这个文件。真机只读查询识别出本体 1 个、聊天联动 2 个（由 claude.exe 拉起），每次查询约 1.1 秒。
+- 未完成人工验收：发 3.3.1 时用 `make_cmd.py` 生成 cmd，开着 Claude 桌面端双击，应看到"聊天联动"那行提示；从托盘退出 Claude 后替换继续。
+- 踩坑：测试用 `importlib` 按路径加载含 dataclass 的脚本时，要先放进 `sys.modules`，否则 dataclass 处理时报 `NoneType` 没有 `__dict__`。cmd 里目录参数要写 `"%~dp0."`，否则结尾反斜杠会转义掉引号；成功/失败分支用 `goto`，不用括号块（路径里的 `)` 会截断）。
+- 下一步：打包 3.3.1（A + B），按上面的清单做真机验收。
+
 ### 2026-11-30 诗音 3.3.1-A · 预热失败退避重试（未发布）
 
 - 依据 `docs/v331-plan.md` 第 A 部分，只改 `shion/v3_prewarm.py`，新建 `tests/test_v3_prewarm.py`；B（替换器等待提示）未动。
