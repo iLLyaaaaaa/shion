@@ -4,6 +4,15 @@
 
 ## 当前状态总览
 
+### 2026-11-30 诗音 3.4.0-S0 · 任务事件探针（分支 `feature/v34`，未推送）
+
+- 依据 `docs/v34-plan.md` S0（计划本身也随本次提交进仓库）。新增 `tools/probe_task_events.py`，不改产品代码。hook 只登记在被忽略的 `build/probe-task-events/proj/`，无头运行用 `--setting-sources project --strict-mcp-config`，没碰用户级设置和诗音的 hook。
+- 结论写在 `docs/experiments/task-events-probe.md`：标题 `task_subject`、ID `task_id`、另有 `task_description`，没有 activeForm；进行中没有专门事件，但 PostToolUse TaskUpdate 有 `statusChange`；ID 会话内递增，跨轮和压缩都延续；无头模式没有 TodoWrite；子代理工具事件带 `agent_id`；压缩会产生没有 Start 的 SubagentStop。
+- 和计划不符、要改设计的：S2"全部完成后再来 TaskCreated 视为新清单"（清单不会自己清空）；当前任务可以用 `statusChange` 定。
+- 风险（未验证）：桌面端 Code 标签的会话里没有 TaskCreate 工具，可能收不到任务事件。
+- 踩坑：字符串形式的 hook 命令在本机由 PowerShell 执行，带引号的路径开头会语法错误，hook 退出码 1、什么都没记；改用 exec 形式（`command` + `args`）。
+- 下一步：用户和 Claude 过目结论，决定设计调整后再进 S1。
+
 ### 2026-11-30 诗音 3.3.1 · 本地打包（未推送、未发布，待真机验收）
 
 - 版本号改为 3.3.1（`shion/__init__.py`、两个测试里的版本断言、三份 README 的下载文件名），提交 `4efe678`。没有改其他代码。
