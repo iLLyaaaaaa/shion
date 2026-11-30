@@ -4,6 +4,20 @@
 
 ## 当前状态总览
 
+### 2026-11-30 诗音 3.4.0-S2 · 任务进度芯片（方案 A）（分支 `feature/v34`，未推送，待用户审）
+
+- 依据 `docs/v34-plan.md` S2（含 S0 调整），计划模式方案用户已批准；批准时加了两条：tool_done 附带的 `task` 不管事件后来怎么改写都要应用（否则桌面端 `advance` 会永久错一格）；打开隐私模式时真的清掉标题。
+- `shion/task_board.py`：每个 CC 会话一份只在内存的清单（`_TaskList`），来源 `task`（CLI，按 `task_id`）或 `plan`（桌面端，按序号），后到的来源覆盖先到的。TaskCompleted 和 TaskUpdate(completed) 都走 `note_task_update`，按 ID 幂等，所以终端里同一项完成两次只算一次；不认识的 ID 忽略，`deleted` 移除，`in_progress` 定当前任务。全部完成后再来 TaskCreated 是新清单；新一轮 prompt 丢掉已全部完成的清单（用户同意）。`plan`：`items` 整张替换，`done` → `start` → `advance` → `wrap` 依次应用，越界或没有 plan 清单时忽略；`more` 只计数。标题上限 50 项（task 来源再多只记 ID，最多 1000）；最多 32 个会话的清单，按最近更新淘汰；CC 联动关闭时 `forget_all`。子代理只记见过 Start 且类型非空的，孤立 Stop 忽略，Stop（会话结束）清掉。
+- `TaskChip` 新增 `progress` / `plan_header` / `plan_items` / `plan_more` / `subagents`，默认值使没有清单的会话与 3.3 逐字段相同（有测试）。有清单且当前任务有标题时 `name` = 标题，并且**第一行不再加"在做什么 · "前缀**（否则工作中永远看不到标题；在做什么仍在悬停里）——这是截图自查时发现后改的，请审。
+- `shion/task_chips.py`：进度右对齐画在状态点左边 6 像素（普通 `#B8A99A`，等待 `#8A6A3A`），标题宽度相应减掉，仍右侧省略；芯片宽度、行高、排布、换边不变（有测试比对加进度前后的几何）。悬停抽成 `tooltip_html()`：表头 `文件夹名 · 任务 2/5`、✓/▶/○ 最多 12 项、"……还有 n 项"、"子代理 ×n"（没有清单的会话也显示，用户同意），然后是原有内容；全部走 HTML 转义；没有清单和子代理时与 3.3 的 HTML 逐字相同。隐私模式只有表头数字，没有逐项标题。
+- `shion/controller.py`：4 个任务事件喂给 board 后刷新芯片，日志仍只记类型和会话（有测试确认日志里没有标题）；`meta["task"]` 在 `handle_event` 早期统一应用；`set_privacy(True)` 调 `task_board.forget_titles()`，隐私模式下收到的 `items` 也去掉标题。
+- 三语台词 `task_board_plan_header` / `task_board_plan_more` / `task_board_subagents`。
+- 截图：`python -m shion --snapshot x.png --state desk --chips progress [--lang en|ja] [--chips-side left]`，包含 CLI 会话（2/5，长标题、子代理）、桌面端等待授权（1/3）、乱序完成的 4/4，并把悬停提示画在下方。三语和左侧都看过，截图在 `build/v34-s2/`，不提交。
+- 测试：新增 `tests/test_task_progress.py`（27 条）。相关文件（`test_task_progress`、`test_task_board`、`test_task_chips`、`test_task_events`、`test_lines`、`test_controller`、`test_budget_ui`、`test_scheduler_review`）一起跑（`PYTHONUTF8=1`，用主目录 `.venv` 的 Python，日志 `build/v34-s2/related.log`）：`288 passed in 250.68s`。没跑全仓。
+- 踩坑：Bash 工具里 heredoc 写含 `\n` 的 Python 补丁会被改坏，补丁脚本改用 Write 写到 scratchpad 再运行。截图 demo 第一次先完成再建后面的任务，按设计变成了新清单（1/1），是 demo 写法问题。
+- 未完成人工验收（S4 统一真机验收，见 `docs/v34-plan.md` S4 第 2～5 条）：终端 `claude` 和桌面端 Code 标签各建一次多项清单；子代理 ×1 出现和消失；隐私模式只剩数字；不建清单的对话和 3.3 一样。桌面端 `items` 有一项状态不认识时整张丢掉（S1 记录），留意清单突然不显示。
+- 下一步：用户审 S2；通过后进 S3 连接体检（先在计划模式出方案）。
+
 ### 2026-11-30 诗音 3.4.0-S1 · hook 与服务端（分支 `feature/v34`，未推送）
 
 - 依据 `docs/v34-plan.md` S1（含 S0 调整），用户审过。

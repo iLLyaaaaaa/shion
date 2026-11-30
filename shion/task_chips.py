@@ -23,6 +23,34 @@ DONE_MARK = QColor("#82CF9A")
 USAGE_COLORS = {"near": QColor("#FFC36A"), "over": QColor("#FF827B")}
 WAITING_USAGE_COLORS = {"near": QColor("#855314"), "over": QColor("#9E231E")}
 GEOMETRY_EVENTS = (QEvent.Move, QEvent.Resize, QEvent.Show, QEvent.Hide)
+PROGRESS_COLORS = {False: QColor("#B8A99A"), True: QColor("#8A6A3A")}  # 普通 / 等待（黄底）
+PROGRESS_GAP = 6  # 进度文字和状态点之间
+DOT_RIGHT_INSET = 14 + 5  # 状态点（最大半径 5）左边缘离芯片右边的距离
+PLAN_MARKS = {"done": ("✓", "#82CF9A"), "current": ("▶", "#75B9F8"), "pending": ("○", "#8C8C8C")}
+
+
+def _wrap(text: str) -> str:
+    # Qt rich-text tables expand for unbreakable text, even with a fixed width.
+    return escape(re.sub(r"\S{16}(?=\S)", r"\g<0>" + "\u200b", text)).replace("\n", "<br>")
+
+
+def tooltip_html(chip, ui) -> str:
+    """悬停提示的富文本。没有清单也没有子代理时与 3.3 逐字相同。"""
+    if chip.source != "claude_code":
+        return "<qt>" + escape(chip.tooltip).replace("\n", "<br>") + "</qt>"
+    parts = []
+    if chip.plan_header:
+        parts.append(_wrap(chip.plan_header))
+        for mark, title in chip.plan_items:
+            symbol, color = PLAN_MARKS[mark]
+            parts.append(f'<span style="color:{color}">{symbol}</span> {_wrap(title)}')
+        if chip.plan_items and chip.plan_more > 0:
+            parts.append(_wrap(ui("task_board_plan_more", n=chip.plan_more)))
+    if chip.subagents:
+        parts.append(_wrap(ui("task_board_subagents", n=chip.subagents)))
+    parts.append(_wrap(chip.tooltip))
+    return (f'<qt><table width="{TOOLTIP_WIDTH}" cellspacing="0" cellpadding="0">'
+            f"<tr><td>{'<br>'.join(parts)}</td></tr></table></qt>")
 
 
 def place_chips(body: QRect, pet_bounds: QRect, size: QSize, avail: QRect,
@@ -81,6 +109,7 @@ class TaskChips(QWidget):
         self._scene_overlay = None
         self._pressed = None
         self._right_pressed = None
+        self._ui = None
         self._relayout = QTimer(self, singleShot=True, interval=0)
         self._relayout.timeout.connect(self.follow)
         pet.installEventFilter(self)
@@ -88,9 +117,10 @@ class TaskChips(QWidget):
 
     def present(self, view, ui, fallback=(), obstacles=()):
         self.view = view
+        self._ui = ui
         config = (tuple(fallback), ui("task_board_clear"), ui("task_board_collapse"))
         appearance = tuple((chip.key, chip.name, chip.status, chip.wait_reason, chip.activity,
-                            chip.usage_text, chip.usage_color)
+                            chip.usage_text, chip.usage_color, chip.progress)
                            for chip in view.all_chips)
         if config != self._config or appearance != self._appearance:
             QToolTip.hideText()
@@ -162,16 +192,18 @@ class TaskChips(QWidget):
             self.withdraw()
             return
         rows = [(f"{chip.activity} · {chip.name}" if chip.activity else chip.name,
-                 BADGES[chip.source], chip.status, chip.usage_text, chip.usage_color) for chip in chips]
+                 BADGES[chip.source], chip.status, chip.usage_text, chip.usage_color, chip.progress)
+                for chip in chips]
         if self.view.overflow_count:
-            rows.append((self._config[2] if self.expanded else f"+{self.view.overflow_count}", "", "toggle", "", ""))
+            rows.append((self._config[2] if self.expanded else f"+{self.view.overflow_count}",
+                         "", "toggle", "", "", ""))
         if self.view.show_clear_done:
-            rows.append((self._config[1], "", "clear", "", ""))
+            rows.append((self._config[1], "", "clear", "", "", ""))
         self._shown_chips = chips
         if self._rows != rows:
             self._rows = rows
             y, positions = 0, []
-            for _, _, _, usage, _ in rows:
+            for _, _, _, usage, _, _ in rows:
                 height = ROW + (USAGE_ROW if usage else 0)
                 positions.append(QRect(0, y, WIDTH, height))
                 y += height + SPACING
@@ -211,7 +243,7 @@ class TaskChips(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setFont(self.font())
         metrics = QFontMetrics(self.font())
-        for (name, badge, status, usage, level), row in zip(self._rows, self._row_rects):
+        for (name, badge, status, usage, level, progress), row in zip(self._rows, self._row_rects):
             title = QRect(row.x(), row.y(), row.width(), ROW)
             waiting = status == "waiting"
             painter.setPen(QColor("#D1A351") if waiting else BORDER)
@@ -225,6 +257,14 @@ class TaskChips(QWidget):
             painter.drawText(title.adjusted(10, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, badge)
             x = 10 + metrics.horizontalAdvance(badge) + 9
             text = title.adjusted(x, 0, -27, 0)
+            if progress:
+                width = metrics.horizontalAdvance(progress)
+                right = WIDTH - DOT_RIGHT_INSET - PROGRESS_GAP
+                painter.setPen(PROGRESS_COLORS[waiting])
+                painter.drawText(QRect(right - width, title.y(), width, ROW),
+                                 Qt.AlignVCenter | Qt.AlignRight, progress)
+                painter.setPen(fg)
+                text.adjust(0, 0, -(width + PROGRESS_GAP), 0)
             painter.drawText(text, Qt.AlignVCenter | Qt.AlignLeft,
                              metrics.elidedText(name, Qt.ElideRight, text.width()))
             if usage:
@@ -258,15 +298,7 @@ class TaskChips(QWidget):
         if event.type() == QEvent.ToolTip:
             index = self._row_at(event.pos())
             if 0 <= index < len(self._shown_chips):
-                chip = self._shown_chips[index]
-                if chip.source == "claude_code":
-                    # Qt rich-text tables expand for unbreakable text, even with a fixed width.
-                    wrapped = re.sub(r"\S{16}(?=\S)", r"\g<0>" + "\u200b", chip.tooltip)
-                    body = escape(wrapped).replace("\n", "<br>")
-                    text = (f'<qt><table width="{TOOLTIP_WIDTH}" cellspacing="0" cellpadding="0">'
-                            f"<tr><td>{body}</td></tr></table></qt>")
-                else:
-                    text = "<qt>" + escape(chip.tooltip).replace("\n", "<br>") + "</qt>"
+                text = tooltip_html(self._shown_chips[index], self._ui)
                 QToolTip.showText(event.globalPos(), text, self)
             else:
                 QToolTip.hideText()

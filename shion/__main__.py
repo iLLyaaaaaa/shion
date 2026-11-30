@@ -52,7 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--activity", choices=["quiet", "normal", "lively"], default="normal", help="截图用：活跃度")
     p.add_argument("--squash", choices=["click", "land"], default=None, help="截图用：0 秒时触发压扁")
     p.add_argument("--badge", action="store_true", help="截图用：画出暂停文字标签")
-    p.add_argument("--chips", choices=["demo"], help="截图用：用合成任务绘制标签")
+    p.add_argument("--chips", choices=["demo", "progress"],
+                   help="截图用：用合成任务绘制标签（progress：带任务进度和悬停提示）")
     p.add_argument("--chips-side", choices=["left", "right"], help="截图用：任务标签所在侧（默认右侧）")
     p.add_argument("--chips-overlays", choices=["pause", "checkpoints"], help="截图用：与其他提示共存")
     p.add_argument("--lang", default="zh", help="截图用：气泡字体按这个语言的 font_fallback 选（zh/en/ja…）")

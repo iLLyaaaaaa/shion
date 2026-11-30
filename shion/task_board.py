@@ -19,6 +19,11 @@ LedgerKey = tuple[str, str, str, str]
 
 MAX_DONE = 8
 MAX_VISIBLE = 4
+MAX_ITEMS = 50  # 清单里记标题的上限，超出只计数
+MAX_TRACKED = 1000  # task 来源最多记多少个 ID（第 50 项以后只记 ID 和状态）
+MAX_LISTS = 32  # 最多记多少个会话的清单（按最近更新淘汰）
+MAX_AGENTS = 50
+MAX_TOOLTIP_ITEMS = 12
 CHAT_KEY = ("claude_chat",)
 STATUS_ORDER = {"waiting": 0, "working": 1, "done": 2}
 
@@ -50,6 +55,11 @@ class TaskChip:
     activity: str = ""
     usage_text: str = ""
     usage_color: str = ""
+    progress: str = ""
+    plan_header: str = ""
+    plan_items: tuple[tuple[str, str], ...] = ()  # (done/current/pending, 标题)
+    plan_more: int = 0
+    subagents: int = 0
 
 
 @dataclass(frozen=True)
@@ -65,6 +75,45 @@ class _CcContent:
     prompt: str = ""
     tool: Entry | None = None
     tool_id: str | None = None
+
+
+class _TaskList:
+    """一个 CC 会话的任务清单（只在内存）。items: [键, 标题或 None, 状态]。
+
+    task 来源（CLI）按 task_id 记；plan 来源（桌面端 update_plan）按顺序记，键是序号。"""
+
+    def __init__(self, source: str) -> None:
+        self.source = source
+        self.items: list[list] = []
+        self.more = 0  # plan 来源超出 50 项的数量（只计数）
+        self.more_done = False  # wrap_up 把超出的那些也算完成
+        self.current: str | None = None  # task 来源最近一次标成进行中的 ID
+
+    def find(self, key) -> list | None:
+        return next((item for item in self.items if item[0] == key), None)
+
+    def progress(self) -> tuple[int, int]:
+        done = sum(item[2] == "completed" for item in self.items)
+        return done + (self.more if self.more_done else 0), len(self.items) + self.more
+
+    def complete(self) -> bool:
+        done, total = self.progress()
+        return total > 0 and done == total
+
+    def current_index(self) -> int | None:
+        if self.source == "task" and self.current is not None:
+            for index, item in enumerate(self.items):
+                if item[0] == self.current and item[2] != "completed":
+                    return index
+        elif self.source == "plan":
+            for index, item in enumerate(self.items):
+                if item[2] == "in_progress":
+                    return index
+        return next((i for i, item in enumerate(self.items) if item[2] != "completed"), None)
+
+    def forget_titles(self) -> None:
+        for item in self.items:
+            item[1] = None
 
 
 @dataclass(frozen=True)
@@ -107,6 +156,129 @@ class TaskBoard:
         self._chat_name: str | None = None
         self._codex_turns: dict[ChipKey, _CodexTurn] = {}
         self._codex_numbers: dict[ChipKey, int] = {}
+        self._lists: OrderedDict[str, _TaskList] = OrderedDict()
+        self._agents: dict[str, set[str]] = {}
+
+    # ------------------------------------------------------------ 3.4 任务清单
+    def _touch(self, session: str, task_list: _TaskList) -> None:
+        self._lists[session] = task_list
+        self._lists.move_to_end(session)
+        while len(self._lists) > MAX_LISTS:
+            oldest = next(iter(self._lists))
+            del self._lists[oldest]
+            self._agents.pop(oldest, None)
+
+    def note_task_created(self, session_id: str | None, task_id: str | None, title: str | None) -> None:
+        if not task_id:
+            return
+        session = session_id or ""
+        task_list = self._lists.get(session)
+        if task_list is None or task_list.source != "task" or task_list.complete():
+            task_list = _TaskList("task")  # 后到的来源覆盖先到的；全部完成后再来的是新清单
+        item = task_list.find(task_id)
+        if item is None:
+            if len(task_list.items) >= MAX_TRACKED:
+                return
+            task_list.items.append([task_id, title if len(task_list.items) < MAX_ITEMS else None, "pending"])
+        elif item[1] is None and title and task_list.items.index(item) < MAX_ITEMS:
+            item[1] = title
+        self._touch(session, task_list)
+
+    def note_task_done(self, session_id: str | None, task_id: str | None) -> None:
+        self.note_task_update(session_id, task_id, "completed")
+
+    def note_task_update(self, session_id: str | None, task_id: str | None, status: str | None) -> None:
+        """TaskCompleted 和 TaskUpdate 都走这里：按 ID 幂等（同一项完成两次只算一次），
+        顺序不固定也没关系；不认识的 ID 忽略。"""
+        session = session_id or ""
+        task_list = self._lists.get(session)
+        if task_list is None or task_list.source != "task" or not task_id:
+            return
+        item = task_list.find(task_id)
+        if item is None:
+            return
+        if status == "deleted":
+            task_list.items.remove(item)
+        elif status == "in_progress":
+            if item[2] != "completed":
+                item[2] = "in_progress"
+            task_list.current = task_id
+        elif status in ("completed", "pending"):
+            item[2] = status
+        else:
+            return
+        if task_list.current == task_id and status != "in_progress":
+            task_list.current = None
+        self._touch(session, task_list)
+
+    def note_plan(self, session_id: str | None, change: Mapping) -> None:
+        """桌面端 update_plan / wrap_up（server.clean_task 清理过的 src=plan）。"""
+        session = session_id or ""
+        items = change.get("items")
+        if items is not None:
+            task_list = _TaskList("plan")  # 整张替换就是新清单
+            for item in items:
+                if item.get("status") != "deleted":
+                    task_list.items.append([len(task_list.items) + 1, item.get("title"), item.get("status")])
+            task_list.more = change.get("more", 0)
+            if task_list.items or task_list.more:
+                self._touch(session, task_list)
+            else:
+                self._lists.pop(session, None)
+            return
+        task_list = self._lists.get(session)
+        if task_list is None or task_list.source != "plan" or not task_list.items:
+            return
+        count = len(task_list.items)
+        for index in change.get("done", ()):
+            if 1 <= index <= count:
+                task_list.items[index - 1][2] = "completed"
+        start = change.get("start")
+        if isinstance(start, int) and 1 <= start <= count:
+            for item in task_list.items:
+                if item[2] == "in_progress":
+                    item[2] = "pending"
+            task_list.items[start - 1][2] = "in_progress"
+        if change.get("advance"):
+            index = task_list.current_index()
+            if index is not None:
+                task_list.items[index][2] = "completed"
+                following = next((i for i in range(index + 1, count)
+                                  if task_list.items[i][2] != "completed"), None)
+                if following is not None:
+                    task_list.items[following][2] = "in_progress"
+        if change.get("wrap"):
+            for item in task_list.items:
+                item[2] = "completed"
+            task_list.more_done = True
+        self._touch(session, task_list)
+
+    def note_subagent(self, session_id: str | None, agent_id: str | None, agent_type: str | None,
+                      *, started: bool) -> None:
+        if not agent_id:
+            return
+        session = session_id or ""
+        agents = self._agents.get(session)
+        if started:
+            if not agent_type:
+                return  # 类型为空的不显示
+            if agents is None:
+                agents = self._agents[session] = set()
+            if len(agents) < MAX_AGENTS:
+                agents.add(agent_id)
+        elif agents is not None:
+            agents.discard(agent_id)  # 只对见过 Start 的做减法，没见过的 Stop 忽略
+            if not agents:
+                del self._agents[session]
+
+    def forget_titles(self) -> None:
+        """打开隐私模式时调用：清掉所有清单里的标题，进度数字保留。"""
+        for task_list in self._lists.values():
+            task_list.forget_titles()
+
+    def forget_all(self) -> None:
+        self._lists.clear()
+        self._agents.clear()
 
     def _start(self, now: float) -> _Timing:
         self._sequence += 1
@@ -120,6 +292,13 @@ class TaskBoard:
 
     def note_cc_prompt(self, session_id: str | None, prompt: str) -> None:
         self._cc_content[session_id or ""] = _CcContent(prompt=prompt)
+
+    def note_cc_turn(self, session_id: str | None) -> None:
+        """新一轮开始：已全部完成的清单不再挂着（未完成的跨轮保留）。隐私模式下也要调用。"""
+        session = session_id or ""
+        task_list = self._lists.get(session)
+        if task_list is not None and task_list.complete():
+            del self._lists[session]
 
     def note_cc_tool(self, session_id: str | None, tool_id: str | None, entry: Entry) -> None:
         content = self._cc_content.setdefault(session_id or "", _CcContent())
@@ -136,6 +315,7 @@ class TaskBoard:
         timing = self._cc_active.pop(session, None) or self._cc_plans.get(session)
         self._cc_plans.pop(session, None)
         self._cc_content.pop(session, None)
+        self._agents.pop(session, None)
         if ended_by_shion:
             self._done.pop(key, None)
         elif key not in self._done:
@@ -180,6 +360,7 @@ class TaskBoard:
             self._cc_active.clear()
             self._cc_plans.clear()
             self._cc_content.clear()
+            self.forget_all()
             return []
         working = set(inputs.cc_working)
         holding = set(inputs.cc_holding)
@@ -263,6 +444,7 @@ class TaskBoard:
         if inputs.private:
             self._chat_name = None
             self._cc_content.clear()
+            self.forget_titles()
         rows = self._cc_rows(inputs, now)
         rows.extend(self._chat_rows(inputs.chat_phase, now))
         rows.extend(self._codex_rows(inputs, now))
@@ -272,11 +454,11 @@ class TaskBoard:
         rows.sort(key=lambda row: (STATUS_ORDER[row.status], row.timing.started_at, row.timing.sequence))
         cc_labels = session_names.labels((row.key[1] for row in rows if row.source == "claude_code"),
                                         inputs.private, ui)
-        chips = tuple(self._chip(row, cc_labels, ui, now, inputs) for row in rows)
+        chips = tuple(self._chip(row, cc_labels, ui, now, inputs, session_names) for row in rows)
         return BoardView(chips, chips[:MAX_VISIBLE], max(0, len(chips) - MAX_VISIBLE), len(done) > 2)
 
     def _chip(self, row: _Row, cc_labels: Mapping[str, str], ui: Callable[..., str],
-              now: float, inputs: BoardInputs) -> TaskChip:
+              now: float, inputs: BoardInputs, session_names: SessionNames) -> TaskChip:
         source_label = ui(f"task_board_source_{row.source}")
         if row.source == "claude_code":
             name = cc_labels.get(row.key[1], source_label)
@@ -312,5 +494,36 @@ class TaskBoard:
                 else:
                     limit = ui("budget_unlimited")
                 tooltip += "\n" + ui("budget_tooltip_used", used=used, limit=limit)
+        extra = {}
+        if row.source == "claude_code":
+            extra = self._plan_fields(row.key[1], name, inputs.private, session_names, ui)
+            if "name" in extra:
+                name = extra.pop("name")
+                activity = ""  # 第一行让给当前任务标题；在做什么仍在悬停提示里
         return TaskChip(row.key, row.source, name, row.status, row.timing.started_at,
-                        row.wait_reason, tooltip, activity, usage_text, usage_color)
+                        row.wait_reason, tooltip, activity, usage_text, usage_color, **extra)
+
+    def _plan_fields(self, session: str, label: str, private: bool, session_names: SessionNames,
+                     ui: Callable[..., str]) -> dict:
+        extra: dict = {}
+        agents = len(self._agents.get(session, ()))
+        if agents:
+            extra["subagents"] = agents
+        task_list = self._lists.get(session)
+        if task_list is None:
+            return extra
+        done, total = task_list.progress()
+        current = task_list.current_index()
+        if current is not None and task_list.items[current][1]:
+            extra["name"] = task_list.items[current][1]
+        project = None if private else session_names.project(session)
+        extra.update(progress=f"{done}/{total}",
+                     plan_header=ui("task_board_plan_header", project=project or label, done=done, total=total))
+        if private:
+            return extra  # 隐私模式只显示数字
+        marks = []
+        for index, (_key, title, status) in enumerate(task_list.items[:MAX_TOOLTIP_ITEMS]):
+            mark = "done" if status == "completed" else "current" if index == current else "pending"
+            marks.append((mark, title or f"#{index + 1}"))
+        extra.update(plan_items=tuple(marks), plan_more=total - len(marks))
+        return extra

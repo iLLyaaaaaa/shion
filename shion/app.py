@@ -446,9 +446,10 @@ def _render_snapshot(
         while index * Z_INTERVAL < at:
             win._sleep_z.advance(t[0] + index * Z_INTERVAL, win._sleep_z.state)
             index += 1
-    if chips == "demo":
+    if chips in ("demo", "progress"):
         try:
-            return render_task_chips_demo(scene, lang, chips_side, chips_overlays, bubble, badge, at)
+            return render_task_chips_demo(scene, lang, chips_side, chips_overlays, bubble, badge, at,
+                                          progress=chips == "progress")
         finally:
             scene.close()
     if work_motion:
@@ -499,15 +500,51 @@ def _render_snapshot(
     return img
 
 
-def render_task_chips_demo(scene, lang, side, overlays, bubble_text, badge, at):
-    """Compose live widgets on a fixed virtual screen so previews work on either side."""
+# 截图用的合成任务标题（Claude 写的内容，按语言换，用来检查省略号）
+DEMO_TASK_TITLES = {
+    "zh": ("读一遍现有的芯片代码", "把任务进度接进芯片和悬停提示里并补齐三语", "补单元测试", "更新进度记录", "本地提交"),
+    "en": ("Read the chip code", "Wire task progress into chips and hover tips", "Add unit tests",
+           "Update the progress log", "Commit locally"),
+    "ja": ("チップのコードを読む", "タスクの進み具合をチップとツールチップに表示する", "テストを追加",
+           "進捗メモを更新", "ローカルでコミット"),
+}
+DEMO_PLAN_TITLES = {
+    "zh": ("确认发布说明", "检查三语截图", "打包"),
+    "en": ("Review release notes", "Check screenshots", "Build the package"),
+    "ja": ("リリースノートを確認", "スクリーンショットを確認", "パッケージを作る"),
+}
+
+
+def _demo_task_lists(board, lang):
+    titles = DEMO_TASK_TITLES.get(lang, DEMO_TASK_TITLES["zh"])
+    for number, title in enumerate(titles, 1):
+        board.note_task_created("build", str(number), title)
+    board.note_task_done("build", "1")
+    board.note_task_update("build", "1", "completed")  # 终端里同一项会来两次，按 ID 只算一次
+    board.note_task_done("build", "3")
+    board.note_task_update("build", "2", "in_progress")
+    board.note_subagent("build", "agent-1", "Explore", started=True)
+    board.note_plan("review", {"src": "plan", "items": [
+        {"status": status, "title": title} for status, title in
+        zip(("completed", "in_progress", "pending"), DEMO_PLAN_TITLES.get(lang, DEMO_PLAN_TITLES["zh"]))]})
+    for number in range(1, 5):
+        board.note_task_created("docs", str(number), f"#{number}")
+    for number in (3, 1, 4, 2):  # 乱序完成
+        board.note_task_done("docs", str(number))
+
+
+def render_task_chips_demo(scene, lang, side, overlays, bubble_text, badge, at, *, progress=False):
+    """Compose live widgets on a fixed virtual screen so previews work on either side.
+
+    progress=True 时给会话加上任务清单，并把第一个 CC 芯片的悬停提示画在旁边。"""
     from shion.activity import Entry
     from shion.badge import CheckpointPanel, PauseBadge
     from shion.panel import ARM_DELAY, PermissionPanel
     from shion.sessions import SessionNames
     from shion.task_board import BoardInputs, TaskBoard
-    from shion.task_chips import TaskChips
+    from shion.task_chips import TaskChips, tooltip_html
     from shion.tasks import TaskRecord
+    from PySide6.QtWidgets import QLabel, QToolTip
 
     pet = scene.win
     avail = QRect(0, 0, 1440, 900)
@@ -526,6 +563,8 @@ def render_task_chips_demo(scene, lang, side, overlays, bubble_text, badge, at):
     board.note_cc_stop("docs", ended_by_shion=False, now=now - 2)
     board.note_cc_stop("tests", ended_by_shion=False, now=now - 1)
     board.note_cc_tool("build", "demo", Entry(datetime.min, "working", "edit", "hello.py"))
+    if progress:
+        _demo_task_lists(board, lang)
     view = board.snapshot(BoardInputs(
         cc_permissions=("review",), cc_working=("build",),
         ledger_tasks={("chatgpt", "demo", "session", "turn"): TaskRecord("observed_working", now - 5)},
@@ -564,16 +603,27 @@ def render_task_chips_demo(scene, lang, side, overlays, bubble_text, badge, at):
             permission_clock[0] += ARM_DELAY + 0.1
             permission.refresh_enabled()
         chips = hidden(TaskChips(pet, available=lambda _point: avail))
-        chips.present(view, ui, lines.font_fallback, tuple(widgets[:-1]))
+        obstacles = tuple(widgets[:-1])
+        chips.present(view, ui, lines.font_fallback, obstacles)
         if not chips.isVisible():
             raise RuntimeError("Task chips demo has no available layout")
+        if progress:
+            chip = next(c for c in view.all_chips if c.source == "claude_code" and c.status == "working")
+            tip = hidden(QLabel(tooltip_html(chip, ui)))
+            tip.setFont(QToolTip.font())
+            tip.setPalette(QToolTip.palette())
+            tip.setAutoFillBackground(True)
+            tip.setMargin(4)
+            tip.adjustSize()
+            below = max(chips.geometry().bottom(), pet.visible_sprite_bounds().bottom()) + 8
+            tip.move(chips.geometry().left(), below)
 
         pet_bounds = pet.geometry()
         overlay = pet._v3_scene_overlay
         if overlay is not None and overlay.isVisible():
             pet_bounds = pet_bounds.united(overlay.geometry())
         assert all(not chips.geometry().intersects(rect)
-                   for rect in (pet.visible_sprite_bounds(), *(w.geometry() for w in widgets[:-1])))
+                   for rect in (pet.visible_sprite_bounds(), *(w.geometry() for w in obstacles)))
         layers = [(pet_bounds, scene.render())]
         for widget in widgets:
             image = (widget.render_image(now + 10) if isinstance(widget, BubbleWindow)

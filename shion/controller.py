@@ -772,6 +772,7 @@ class PetController(QObject):
         self.activity.clear()  # 之前记下的文件名等不会在切换后冒出来
         if private:
             self.session_names.forget_prompts()  # 已记的第一句话也丢掉，关掉隐私后不会再冒出来
+            self.task_board.forget_titles()  # 任务标题同理，进度数字保留
             if self._speech.category == "budget_warning":
                 self._speech.dismiss()
                 if self.bubble is not None:
@@ -1030,7 +1031,27 @@ class PetController(QObject):
         if etype in TASK_EVENT_TYPES:
             # 3.4 任务进度（只观察）：不算工作、不触发小动作；标题只在内存，日志只记类型和会话
             log.info("收到事件：%s %s", etype, session or "")
+            board = self.task_board
+            if etype == "task_created":
+                title = None if self.state.save.privacy_mode else meta.get("title")
+                board.note_task_created(session, meta.get("task_id"), title)
+            elif etype == "task_done":
+                board.note_task_done(session, meta.get("task_id"))
+            else:
+                board.note_subagent(session, meta.get("agent_id"), meta.get("agent_type"),
+                                    started=etype == "subagent_start")
+            self._sync_task_chips(self._now())
             return
+        task_change = meta.get("task")
+        if isinstance(task_change, dict):
+            # tool_done 附带的清单变化：工具已经在 CC 里执行了，不管后面怎么改写事件都要记上
+            if task_change.get("src") == "task":
+                self.task_board.note_task_update(session, task_change.get("id"), task_change.get("status"))
+            else:
+                if self.state.save.privacy_mode and "items" in task_change:
+                    task_change = {**task_change, "items": [{"status": item.get("status")}
+                                                            for item in task_change["items"]]}
+                self.task_board.note_plan(session, task_change)
         if etype == "budget_pause":
             hold = self.hub.budget_pauses().get(session)
             already_shown = self._checkpoint is not None and self._checkpoint.daily_hold is hold and hold is not None
@@ -1131,6 +1152,7 @@ class PetController(QObject):
             return
         if etype == "prompt":
             self._end_pending.discard(session or "")  # 用户开始新的一轮
+            self.task_board.note_cc_turn(session)  # 已全部完成的任务清单不再挂着
         if etype in ("prompt", "working") and self._ended and self._ended[0] == session:
             self._ended = None  # 用户自己在 CC 里接着说了
         if etype in ("prompt", "stop", "plan_ready"):
