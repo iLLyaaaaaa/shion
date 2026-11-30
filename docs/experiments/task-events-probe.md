@@ -82,4 +82,29 @@ TaskCreated 和 TaskCompleted 的键完全一样：
      - 工具名（来自那次会话的记录，不是探针）：调用的是 **`mcp__ccd_turn__update_plan`**，收尾时还调了 `mcp__ccd_turn__wrap_up`（它会把最后一项勾掉）。从头到尾没有调用 TaskCreate / TaskUpdate / TodoWrite。Claude 的自述一致：说清单工具是 `mcp__ccd_turn__update_plan`，是桌面 App 自带的，不是 CLI 的 TaskCreate / TaskUpdate。
      - 参数的键（来自做探针的会话自己的工具定义和那次会话的自述，探针没记到）：`items`（整张清单，每项 `content`、`status`，可选 `session`）、`scope`、`advance`、`done`、`start`。第一次传整张清单，之后每推进一步只传 `{"advance": true}`。**没有任务 ID**，按位置（从 1 开始的序号）指代；每次传 `items` 会整张替换。
    - **更新后的结论**：桌面端 Code 标签的任务清单走的是 App 的 MCP 工具 `mcp__ccd_turn__update_plan`，不是 Task 工具，所以**桌面端不会有 TaskCreated / TaskCompleted**（(a) 成立）。3.4 若要在桌面端显示进度，只能靠 PostToolUse（matcher `mcp__ccd_turn__update_plan`）去解析它的 `tool_input`，字段、ID、"进行中"的表示方式都和 Task 工具不同。还没验证的：桌面端的 MCP 工具调用会不会触发项目 hook 的 PostToolUse、`tool_input` 实际长什么样。要验证，需要在 `build/probe-task-events/proj` **这个目录本身**开桌面端会话再测一次，先看有没有 SessionStart 记录。
+   - **第三次桌面端试验（2026-11-30，有效）**：临时项目原样复制到仓库外的独立目录（它和各级上级目录都不在 git 仓库里），hook 用绝对路径指回探针脚本，日志写回 `build/probe-task-events/`。用户在桌面端以这个目录为工作文件夹新开会话：先读一个文件，再建 3 项清单逐项推进。共 10 条新记录：
+     - **SessionStart 有**：键是 `session_id`、`transcript_path`、`cwd`、`scratchpad_dir`、`hook_event_name`、`source`。说明桌面端会加载项目 `.claude/settings.json` 里的 hook。
+     - **Read / Glob 的 PostToolUse 有**（`Read|Glob|Grep` 组和 `.*` 组各一条），没有 `agent_id`（主线程）。
+     - **`mcp__ccd_turn__update_plan` 的 PostToolUse 有**，共 3 条；**`mcp__ccd_turn__wrap_up` 的 PostToolUse 有** 1 条。都只有 `.*` 组记到，因为前两组的 matcher 不包含它们。
+     - **没有 TaskCreated / TaskCompleted**，也没有 TaskCreate / TaskUpdate / TodoWrite 的 PostToolUse。
+     - 这几条 MCP 工具的 PostToolUse 顶层键和普通工具一样（`session_id`、`prompt_id`、`permission_mode`、`effort`、`tool_name`、`tool_input`、`tool_response`、`tool_use_id`、`duration_ms` 等），另多一个 **`mcp_server`**：`{name, source}`（name 8 个字，source 3 个字；探针不记值）。
+     - `tool_input` 的键结构：
+
+       | 调用 | `tool_input` |
+       |---|---|
+       | 第 1 次 update_plan（建清单） | `items`: list(3)，每项只有 `content`(str)、`status`(str)；`scope`(str) |
+       | 第 2、3 次 update_plan（推进） | 只有 `advance`(bool)，没有序号、没有内容 |
+       | wrap_up（收尾） | 只有 `recap`(str) |
+
+       第 1 次的 `status` 长度依次是 11、7、7，对应 `in_progress`、`pending`、`pending`；`scope` 长度 10，对应 `first_task`。这次没有出现可选的 `session`、`done`、`start`。
+     - `tool_response` 是 MCP 的内容列表：list(1)，元素是 `{type, text}`，探针不记文本。
+     - 3 项清单只有 2 次 `advance`：最后一项是 `wrap_up` 勾掉的（工具说明里写的"收尾时把清单勾完"），所以 **wrap_up 也是一次"推进 / 完成"信号**。
+     - 收尾 7 秒后来了一条**没有 SubagentStart 的 SubagentStop**（`agent_type` 为空，`last_assistant_message` 25 字），和压缩时那条一样。所以不只压缩，正常的桌面端回合结束后也会有孤立的 SubagentStop，计数防负那条更要做。
+   - **结论**：桌面端会加载项目 hook，MCP 工具也会触发 PostToolUse；任务清单只能从 `mcp__ccd_turn__update_plan` 的 `tool_input` 里拿。它和 Task 工具差别很大：
+     1. 没有任务 ID，只有顺序；`items` 每次整张替换，标题是 `content`。
+     2. 状态在 `items[].status` 里，但推进时只传 `{advance: true}`，要靠诗音自己记住"当前是第几项"再往后挪一位；`done` / `start`（按 1 开始的序号）这次没出现，但工具定义里有，也得处理。
+     3. `wrap_up` 会把清单勾完，要当成"全部完成"。
+     4. 只有 PostToolUse，没有专门的任务事件，所以 S1 要加一组 matcher 为 `mcp__ccd_turn__update_plan|mcp__ccd_turn__wrap_up` 的 PostToolUse，并在 hook 里解析 `tool_input`。
+     5. 这些是桌面 App 的内部工具，名字和参数随 App 版本可能变；解析失败必须静默忽略。
+   - 3.4 要不要同时支持 CLI 的 Task 工具和桌面端的 update_plan，由用户决定，S1 前定。
 6. hook 的执行顺序与并行：同一批工具调用的 PostToolUse 顺序不固定，全部按 ID 处理。
