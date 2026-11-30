@@ -654,6 +654,7 @@
     "health_claude_off": "Claude Code：未接続",
     "health_claude_error": "Claude Code：設定を読み込めません（{error}）",
     "health_event_never": "起動してから Claude Code のメッセージをまだ受け取っていません。Claude Code で何か送ってみてください",
+    "health_event_unconnected": "起動してから Claude Code のメッセージをまだ受け取っていません。先に上の Claude Code の接続を済ませてください",
     "health_event_ago": "Claude Code から最後に受け取ったメッセージ：{age}",
     "health_chat_off": "チャット連携（Claude デスクトップ版）：未設定",
     "health_chat_never": "チャット連携：設定済み、起動後まだ呼ばれていません",

@@ -84,7 +84,9 @@ def _claude(i: HealthInputs, ui) -> HealthItem:
 
 def _last_event(i: HealthInputs, ui) -> HealthItem:
     if i.last_cc_event is None:
-        return HealthItem("event", INFO, ui("health_event_never"))
+        # 没连好时发话也收不到，别让用户白试
+        key = "health_event_never" if i.claude_state == "connected" else "health_event_unconnected"
+        return HealthItem("event", INFO, ui(key))
     return HealthItem("event", OK, ui("health_event_ago", age=age_text(ui, i.now - i.last_cc_event)))
 
 

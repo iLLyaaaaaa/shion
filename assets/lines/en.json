@@ -652,6 +652,7 @@
     "health_claude_off": "Claude Code: not connected",
     "health_claude_error": "Claude Code: can't read the configuration ({error})",
     "health_event_never": "No message from Claude Code since Shion started — try sending something in Claude Code",
+    "health_event_unconnected": "No message from Claude Code since Shion started — fix the Claude Code connection above first",
     "health_event_ago": "Last message from Claude Code: {age}",
     "health_chat_off": "Chat link (Claude Desktop): not set up",
     "health_chat_never": "Chat link: set up, not called since Shion started",

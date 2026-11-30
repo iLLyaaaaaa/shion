@@ -55,6 +55,19 @@ def test_last_event_never_is_info_with_hint_and_age_when_seen():
     assert seen.level == H.OK and ui("age_minutes", n=10) in seen.text
 
 
+@pytest.mark.parametrize("state", ["stale", "disconnected", "error"])
+@pytest.mark.parametrize("lang", LANGS)
+def test_last_event_says_connect_first_when_not_connected(state, lang):
+    ui = ui_for(lang)
+    def row(**kw):
+        return next(r for r in run_checks(HealthInputs(now=NOW, claude_state=state, **kw), ui) if r.key == "event")
+    never = row()
+    assert never.level == H.INFO and never.action is None
+    assert never.text == ui("health_event_unconnected") != ui("health_event_never")
+    # 本次启动里收到过（之后才断开）：照常显示多久以前
+    assert ui("age_minutes", n=10) in row(last_cc_event=NOW - 600).text
+
+
 @pytest.mark.parametrize("seconds,key,n", [(0, "health_age_now", None), (299, "health_age_now", None),
                                            (300, "age_minutes", 5), (3600, "age_hours", 1),
                                            (47 * 3600, "age_hours", 47), (48 * 3600, "age_days", 2)])

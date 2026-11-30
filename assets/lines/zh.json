@@ -653,6 +653,7 @@
     "health_claude_off": "Claude Code：未连接",
     "health_claude_error": "Claude Code：无法读取配置（{error}）",
     "health_event_never": "本次启动后还没收到 Claude Code 的消息，在 Claude Code 里发一句话试试",
+    "health_event_unconnected": "本次启动后还没收到 Claude Code 的消息，要先把上面的 Claude Code 连接弄好才能收到",
     "health_event_ago": "最近一次收到 Claude Code 的消息：{age}",
     "health_chat_off": "聊天联动（Claude 桌面版）：未配置",
     "health_chat_never": "聊天联动：已配置，本次启动后还没被调用",
