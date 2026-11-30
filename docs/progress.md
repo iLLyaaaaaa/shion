@@ -11,7 +11,10 @@
 - 和计划不符、要改设计的：S2"全部完成后再来 TaskCreated 视为新清单"（清单不会自己清空）；当前任务可以用 `statusChange` 定。
 - 风险（未验证）：桌面端 Code 标签的会话里没有 TaskCreate 工具，可能收不到任务事件。
 - 踩坑：字符串形式的 hook 命令在本机由 PowerShell 执行，带引号的路径开头会语法错误，hook 退出码 1、什么都没记；改用 exec 形式（`command` + `args`）。
-- 下一步：用户和 Claude 过目结论，决定设计调整后再进 S1。
+- 桌面端补测（同日）：桌面端 Code 标签的清单走 App 的 MCP 工具 `mcp__ccd_turn__update_plan`（收尾 `mcp__ccd_turn__wrap_up`），没有 TaskCreated / TaskCompleted；会加载项目 hook，这两个工具会触发 PostToolUse。前两次桌面端试验无效：会话开在 worktree 根目录，没加载探针 hook；第三次把临时项目放到仓库外的独立目录才测到。
+- 用户决定：**CLI 的 Task 工具和桌面端 `update_plan` 两边都支持**。`docs/v34-plan.md` 已按事实调整 S1、S2（标"S0 调整"）：现有 PostToolUse 已是 matcher `*`，不加新 matcher，在里面额外解析 TaskUpdate / `update_plan` / `wrap_up`，原有输出不变；清单分 `task` / `plan` 两种来源；孤立的 SubagentStop 忽略。
+- 踩坑：桌面端会话的工作目录以 App 记录的为准，在仓库里的子目录做探针容易开错地方；测 hook 用仓库外的独立目录。
+- 下一步：用户过目调整后的 S1/S2 设计，同意后进 S1（先在计划模式出方案）。
 
 ### 2026-11-30 诗音 3.3.1 · 本地打包（未推送、未发布，待真机验收）
 

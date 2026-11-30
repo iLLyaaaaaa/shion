@@ -26,13 +26,33 @@
   5. SubagentStart/Stop 的字段（agent_id、agent_type），子代理里的工具事件是否带 agent_id。
 - 结论出来后先给用户和 Claude 过目，再进 S1；如果字段与下面设计不符，按事实改设计并在 progress.md 写明。
 
+**S0 已完成（2026-11-30）**，结论见 `docs/experiments/task-events-probe.md`。据此调整了下面的 S1、S2（标"S0 调整"的地方）。用户已拍板：**CLI 的 Task 工具和桌面端 Code 标签的 `update_plan` 两边都支持**。
+
+两边的事实（S0 调整）：
+
+| | CLI（`claude` 命令） | 桌面端 Code 标签 |
+|---|---|---|
+| 清单工具 | TaskCreate / TaskUpdate | `mcp__ccd_turn__update_plan`，收尾 `mcp__ccd_turn__wrap_up` |
+| 专门的事件 | TaskCreated / TaskCompleted（`task_id`、`task_subject`、`task_description`） | 没有，只有 PostToolUse |
+| "进行中" | PostToolUse TaskUpdate：`tool_input.status`、`tool_response.statusChange.to` | `items[].status`；推进只传 `{advance: true}`，另有 `done` / `start`（从 1 开始的序号） |
+| 任务 ID | 有，会话内唯一递增，跨轮、跨压缩延续 | 没有，只有顺序；每次传 `items` 整张替换 |
+| 全部完成 | 每项一条 TaskCompleted | `wrap_up` 会把剩下的勾完 |
+
+两边都会出现没有 SubagentStart 的 SubagentStop（`agent_type` 为空：压缩时、桌面端回合结束后）。
+
 ## S1 hook 与服务端
 
 - `tools/hooks_config.py` 的 `EVENTS` 加 4 个事件；超时用默认 5 秒或更短；不加 statusMessage。
-- `hooks/shion_hook.py`：新事件映射到新的 kind（如 `task_created` / `task_done` / `subagent_start` / `subagent_stop`），只发：会话 ID、`project`（同现有）、任务 ID（≤64 字）、标题（同 `prompt_head` 的清理：去 Cc/Cf、压缩空白，**最多 80 字**，隐私模式或读档失败不发）、子代理 ID。不发描述。
+- （S0 调整）PostToolUse 现在已经用 matcher `*` 登记，TaskUpdate、`update_plan`、`wrap_up` 本来就会进诗音的 hook，**不用加新 matcher**。在现有 PostToolUse 里**额外**识别这三个工具，把解析结果附在现有消息里发给服务端；现有 PostToolUse 的行为和输出（暂停检查点、反馈附加上下文等）一律不变。解析任何一步失败都静默丢掉这部分，不影响原有流程。
+  - TaskUpdate：只取 `taskId` 和 `status`（`tool_input`，`statusChange.to` 作备用）。
+  - `update_plan`：`items` 存在时取每项 `content`（当标题，按下面同样的规则清理）和 `status`，最多 50 项；否则取 `advance` / `done` / `start`。不认识的键忽略。
+  - `wrap_up`：只发一个"清单收尾"标记，不发 `recap`。
+  - 这两个是桌面 App 的内部工具，名字和参数可能随 App 版本变；写成一张可替换的小表，测试里固定当前结构。
+- `hooks/shion_hook.py`：新事件映射到新的 kind（如 `task_created` / `task_done` / `subagent_start` / `subagent_stop`），只发：会话 ID、`project`（同现有）、任务 ID（≤64 字）、标题（同 `prompt_head` 的清理：去 Cc/Cf、压缩空白，**最多 80 字**，隐私模式或读档失败不发）、子代理 ID。不发描述（`task_description`）、不发 `last_assistant_message`。
 - 服务端照 `clean_prompt_head` / `clean_project` 的方式清理；字段不合法只丢该字段，事件照常。
 - **升级兼容**：`EVENTS` 变长后，老用户的安装会被判为 `stale`。先查清现在 stale 时界面怎么提示；要求：升级到 3.4 后用户能看到一键"重新连接"，不会静默失效；重新连接是合并写入、有备份（沿用现有逻辑）。在三语 README 更新说明里写一句。
 - 测试：hook 对新事件永远退出码 0 且 stdout 为空（包括诗音没开、令牌错误、超时）；隐私模式不发标题；清理规则；stale 判定与重新连接。`bundle_smoke.py` 的事件表同步。
+- （S0 调整）测试再加：PostToolUse 对 TaskUpdate / `update_plan` / `wrap_up` 的输出和退出码与改动前完全一样；`tool_input` 结构不对（缺键、类型错、超长、未知键）时静默跳过；用 S0 记到的结构做样例。
 
 ## S2 任务进度芯片（方案 A）
 
@@ -40,6 +60,10 @@
 - 每个 CC 会话一份清单：按创建顺序的 `{任务 ID: (标题, 是否完成)}`，以及正在运行的子代理集合。只在内存，随会话淘汰、`forget_all` 清掉；打开隐私模式时清掉已记的标题（数字保留）。
 - 进度 = 已完成数 / 总数；当前任务按 S0 结论确定。清单全部完成后再来新的 TaskCreated 视为新清单（以 S0 结论为准）。
 - 清单上限 50 项，超出只计数。
+- （S0 调整）每个会话的清单记一个来源：`task`（CLI）或 `plan`（桌面端），后到的来源覆盖先到的。
+  - `task`：按 `task_id` 记。当前任务 = 最近一次 TaskUpdate 标成 `in_progress` 且还没完成的；没有就取按创建顺序第一个没完成的。ID 跨轮延续，所以"全部完成后再来 TaskCreated 视为新清单"照旧成立（新清单里的 ID 接着往上走，不从 1 开始）。不认识的 `task_id` 的完成事件忽略。TaskUpdate 的 PostToolUse 顺序不固定（Claude 会并行调用），一律按 ID 处理。
+  - `plan`：收到 `items` 就整张替换（这就是"新清单"），状态以 `items[].status` 为准；`advance` = 当前项标完成、下一项标进行中；`done` / `start` 按序号改；`wrap_up` = 全部标完成。序号越界、清单为空时忽略。
+- （S0 调整）子代理：只对见过 SubagentStart 的 `agent_id` 做减法；没见过的 SubagentStop 直接忽略，计数不能变负。`agent_type` 为空的不显示。
 
 芯片（`task_chips.py`，参考图见对话中的 chips_A）：
 - 有清单时，第一行名字换成**当前任务标题**；没有清单的会话照旧显示原来的名字。
@@ -77,7 +101,7 @@
 - 打包，用 `tools/replacer` 替换到 Shion-dev，生成三语发布说明草稿。
 - 用户真机验收清单：
   1. 老配置升级后看到重新连接提示，点一下变 ✅。
-  2. 让 Claude 建一个多项任务清单：芯片显示当前任务标题和 `n/m`，做完一项数字变化，悬停看到完整清单。
+  2. 让 Claude 建一个多项任务清单：芯片显示当前任务标题和 `n/m`，做完一项数字变化，悬停看到完整清单。**终端里的 `claude` 和桌面端 Code 标签各测一次**（S0 调整）。
   3. 开一个子代理：悬停出现"子代理 ×1"，结束后消失。
   4. 隐私模式：芯片只剩数字。
   5. 不建清单的普通对话：芯片和 3.3 一样。

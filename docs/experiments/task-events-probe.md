@@ -106,5 +106,5 @@ TaskCreated 和 TaskCompleted 的键完全一样：
      3. `wrap_up` 会把清单勾完，要当成"全部完成"。
      4. 只有 PostToolUse，没有专门的任务事件，所以 S1 要加一组 matcher 为 `mcp__ccd_turn__update_plan|mcp__ccd_turn__wrap_up` 的 PostToolUse，并在 hook 里解析 `tool_input`。
      5. 这些是桌面 App 的内部工具，名字和参数随 App 版本可能变；解析失败必须静默忽略。
-   - 3.4 要不要同时支持 CLI 的 Task 工具和桌面端的 update_plan，由用户决定，S1 前定。
+   - 3.4 要不要同时支持 CLI 的 Task 工具和桌面端的 update_plan：**用户 2026-11-30 决定两边都支持**，设计调整写在 `docs/v34-plan.md`（标"S0 调整"）。
 6. hook 的执行顺序与并行：同一批工具调用的 PostToolUse 顺序不固定，全部按 ID 处理。
