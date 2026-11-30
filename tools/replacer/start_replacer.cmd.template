@@ -1,21 +1,11 @@
 @echo off
 setlocal
-chcp 65001 >nul
 rem Rendered by tools\replacer\make_cmd.py. Place the result in build\VERSION_DIR\ and double-click it.
+rem Keep this file pure ASCII: cmd misreads batch files that contain multi-byte text and then skips
+rem or splits lines. All Chinese prompts are printed by replace_when_idle.py.
 set "SHION_VERSION=@@VERSION@@"
 set "SHION_TARGET=@@TARGET@@"
 set "SHION_REPO=%~dp0..\.."
-echo Shion %SHION_VERSION% 替换器
-echo 请先退出诗音。如果用了 Claude 桌面端的聊天联动，也要从托盘退出 Claude。
-echo 确认后按任意键开始检查（检测到仍在运行会告诉你是哪个），或按 Ctrl+C 取消。
-pause >nul
-"%SHION_REPO%\.venv\Scripts\python.exe" -I "%SHION_REPO%\tools\replacer\replace_when_idle.py" --version "%SHION_VERSION%" --source "%SHION_REPO%\dist\Shion" --target "%SHION_TARGET%" --evidence "%~dp0." --wait 600
-set "replace_exit=%errorlevel%"
+"%SHION_REPO%\.venv\Scripts\python.exe" -I "%SHION_REPO%\tools\replacer\replace_when_idle.py" --confirm --version "%SHION_VERSION%" --source "%SHION_REPO%\dist\Shion" --target "%SHION_TARGET%" --evidence "%~dp0." --wait 600
 echo.
-if "%replace_exit%"=="0" goto replaced
-echo 替换停止，请查看 "%~dp0status.json"。
-goto finish
-:replaced
-echo 替换与校验已完成。
-:finish
 pause

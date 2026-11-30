@@ -387,6 +387,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--data", help="Shion save directory (default: %%APPDATA%%/Shion)")
     parser.add_argument("--wait", type=int, default=0, metavar="SECONDS")
     parser.add_argument("--write-manifest", action="store_true", help="only write the source manifest and exit")
+    parser.add_argument("--confirm", action="store_true", help="ask for Enter before doing anything")
     args = parser.parse_args(argv)
     if not VERSION_RE.fullmatch(args.version):
         parser.error("--version must look like 3.3.1")
@@ -408,12 +409,28 @@ def parse_args(argv=None) -> argparse.Namespace:
     return args
 
 
-def main(argv=None, probe=None, clock=time.monotonic, sleep=time.sleep, out=print):
+def confirmed(version, ask, out) -> bool:
+    """True only after the user presses Enter; Ctrl+C or a closed stdin means no."""
+    out(f"Shion {version} 替换器")
+    out("请先退出诗音。如果用了 Claude 桌面端的聊天联动，也要从托盘退出 Claude。")
+    out("确认后按回车开始检查（检测到仍在运行会告诉你是哪个），或按 Ctrl+C 取消。")
+    try:
+        ask("")
+    except (EOFError, KeyboardInterrupt):
+        out("已取消，没有做任何改动。")
+        return False
+    out("开始检查。校验和复制需要一些时间，看到结果前请不要关闭窗口。")
+    return True
+
+
+def main(argv=None, probe=None, clock=time.monotonic, sleep=time.sleep, out=print, ask=input):
     args = parse_args(argv)
     if args.write_manifest:
         evidence = _absolute(args.evidence)
         manifest = _absolute(args.manifest) if args.manifest else evidence / "source-manifest.json"
         return write_manifest(_absolute(args.source), manifest)
+    if args.confirm and not confirmed(args.version, ask, out):
+        return 2
     paths = Paths.build(args.version, args.source, args.target, args.evidence, args.data, args.manifest)
     # Exclusive creation prevents two copies of the replacer from racing.
     lock = paths.evidence / "replacement.lock"
@@ -421,6 +438,7 @@ def main(argv=None, probe=None, clock=time.monotonic, sleep=time.sleep, out=prin
         with lock.open("x"):
             pass
     except FileExistsError:
+        out("没有替换：另一个替换器还在运行，或者上次被中断，留下了锁文件。")
         print(f"Replacement is already running or was interrupted. Check {lock}.", file=sys.stderr)
         return 1
     try:
@@ -429,6 +447,7 @@ def main(argv=None, probe=None, clock=time.monotonic, sleep=time.sleep, out=prin
             wait_until_shion_exits(args.wait, probe, clock, sleep, out)
         report(paths, "checking")
         replace(paths, probe, sleep)
+        out("替换与校验已完成。")
         return 0
     except ShionRunning as error:
         out("仍有诗音进程在运行，这次没有替换：")
@@ -436,10 +455,12 @@ def main(argv=None, probe=None, clock=time.monotonic, sleep=time.sleep, out=prin
             out(line)
         print(f"Shion replacement stopped: {error}", file=sys.stderr)
         report(paths, "stopped", error=str(error), processes=error.processes)
+        out(f"替换停止，请查看 {paths.evidence / 'status.json'}")
         return 1
     except Exception as error:
         print(f"Shion replacement stopped: {error}", file=sys.stderr)
         report(paths, "stopped", error=str(error))
+        out(f"替换停止，请查看 {paths.evidence / 'status.json'}")
         return 1
     finally:
         lock.unlink()

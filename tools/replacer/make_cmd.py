@@ -3,8 +3,8 @@
     python tools/replacer/make_cmd.py --version 3.3.1 --target <installed dir> --out build/<version>/start_replacer.cmd
 
 The values go inside ``set "NAME=value"`` lines, so nothing is escaped: characters that cmd would
-interpret are refused instead. The result always uses CRLF line endings and UTF-8 without BOM
-(the .cmd switches to code page 65001 before printing anything).
+interpret are refused instead. The result is pure ASCII with CRLF line endings: with multi-byte text
+cmd loses its place in the file and skips or splits lines, including the confirmation step.
 """
 from __future__ import annotations
 
@@ -37,6 +37,8 @@ def render(template: str, version: str, target: str) -> str:
     text = template.replace("@@VERSION@@", version).replace("@@TARGET@@", target)
     if "@@" in text:
         raise ValueError("template has an unknown placeholder")
+    if not text.isascii():
+        raise ValueError("the .cmd must be pure ASCII (check the target path and the template)")
     return "\r\n".join(text.replace("\r\n", "\n").split("\n"))
 
 
@@ -56,7 +58,7 @@ def main(argv=None) -> int:
         print(f"make_cmd: {error}", file=sys.stderr)
         return 1
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(text.encode("utf-8"))
+    out.write_bytes(text.encode("ascii"))
     print(f"make_cmd: wrote {out}")
     return 0
 
