@@ -4,6 +4,15 @@
 
 ## 当前状态总览
 
+### 2026-11-30 诗音 3.3.1 · 已发布
+
+- 用户确认后发布。`origin/master` 从 `b447bf6` 快进到 `2f410d1`（7 个提交），附注标签 `v3.3.1` 指向 `2f410d1`。只推了 `master` 和 `v3.3.1`。
+- [Shion 3.3.1](https://github.com/iLLyaaaaaa/shion/releases/tag/v3.3.1) 于 2026-11-30T07:48:06Z（UTC）发布，标为 Latest，正文是 `build/release-notes-3.3.1.md`（英中日，含 SHA-256）。
+- 附件 `Shion-3.3.1-win64.zip` 为 75,127,955 字节，GitHub 记录的 SHA-256 为 `401b30470c5f368e194fdd3e45128016f209c32993c45bc483ea37a5cb7afbb5`，与本地包一致。
+- 发布后核对：远端分支和标签指向与本地一致，仓库 PUBLIC、默认分支 `master`，远端 564 个文件与本地一致，没有 raw、build、dist。
+- `docs/v331-plan.md` 仍未跟踪，没有上传。
+- 下一步：日常使用中留意 `shion.log` 的 `shion.v3.prewarm` 记录。后续候选：`test_statusline_timeout_ends_the_whole_process_tree` 在 `PYTHONUTF8=1` 下的解码失败；3.3.0 记录的其余候选。
+
 ### 2026-11-30 诗音 3.3.1 · 发布前检查通过，等用户确认发布
 
 - 目标 `iLLyaaaaaa/shion`（PUBLIC，默认分支 `master`）；`origin/master` 在 `b447bf6`，本地只超前不落后；远端没有 `v3.3.1`。许可证和可见性不变。
