@@ -788,6 +788,12 @@ def render_snapshot_panel(kind: str, text: str = "git status", lang: str = "zh",
         if kind == "snacks":
             panel._choose("page", "snacks")
         img = panel.grab().toImage()
+    elif kind == "connection-conflict":
+        panel = ConnectionPanel(family)
+        panel.open({"title": ui("connection_title"), "connect": "", "later": ui("connection_ok"),
+                    "body": ui("connection_conflict_explain", path="C:\\Users\\<user>\\.claude\\settings.json")},
+                   body)
+        img = panel.grab().toImage()
     elif kind == "connection":
         from tools.hooks_config import user_settings_path
         panel = ConnectionPanel(family)

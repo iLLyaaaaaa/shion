@@ -344,3 +344,17 @@ def test_controller_prompt_drops_finished_list_even_in_privacy(env):
     assert ctl._task_chips.view.all_chips[0].progress == "1/1"
     ctl.handle_event("prompt", meta={"session": "q"})
     assert ctl._task_chips.view.all_chips[0].progress == ""
+
+
+def test_deleting_every_task_drops_the_list():
+    from shion.task_board import TaskBoard
+    board = TaskBoard()
+    board.note_task_created("s", "1", "a")
+    board.note_task_created("s", "2", "b")
+    board.note_task_update("s", "1", "deleted")
+    assert board._lists["s"].progress() == (0, 1)
+    board.note_task_update("s", "2", "deleted")
+    assert "s" not in board._lists  # 不留 0/0
+    board.note_task_update("s", "2", "completed")  # 迟到的事件忽略
+    board.note_task_created("s", "3", "c")
+    assert board._lists["s"].progress() == (0, 1)

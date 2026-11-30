@@ -383,6 +383,7 @@ def runtime_command(root: Path = ROOT) -> tuple[str, str]:
 class ConnectionStatus(NamedTuple):
     state: str  # connected / disconnected / stale / error
     detail: str = ""
+    reason: str = ""  # "conflict"：statusLine 或安装记录被改过，connect() 会拒绝覆盖，要先断开再连接
 
 
 class HookConnection:
@@ -420,7 +421,7 @@ class HookConnection:
             try:
                 self._record(settings)
             except ValueError:
-                return ConnectionStatus("stale")
+                return ConnectionStatus("stale", reason="conflict")
             if (not record or settings.get("statusLine", {}).get('command') !=
                     statusline_command(self.root, self.record)['command']
                     or (not getattr(sys, "frozen", False)

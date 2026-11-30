@@ -39,6 +39,7 @@ class HealthInputs:
     now: float
     claude_state: str                   # connected / disconnected / stale / error
     claude_detail: str = ""
+    claude_reason: str = ""             # "conflict"：重新连接会被拒绝
     link_enabled: bool = True
     last_cc_event: Optional[float] = None
     chat_configured: bool = False
@@ -73,6 +74,8 @@ def _claude(i: HealthInputs, ui) -> HealthItem:
         if not i.link_enabled:
             text += ui("health_link_paused")
         return HealthItem("claude", OK, text)
+    if state == "stale" and i.claude_reason == "conflict":
+        return HealthItem("claude", WARN, ui("health_claude_conflict"))  # 一键办不到，不给按钮
     if state == "stale":
         return HealthItem("claude", WARN, ui("health_claude_stale"), ACT_RECONNECT, ui("connection_reconnect"))
     if state == "disconnected":

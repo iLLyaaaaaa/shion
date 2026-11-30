@@ -29,7 +29,7 @@ from shion.dialogue import DialoguePanel
 from shion.menu_content import MenuContent, localized
 from shion.lines import Lines
 from shion import interrupt
-from shion.panel import ConnectionPanel, InputPanel, PermissionPanel
+from shion.panel import ARM_DELAY, ConnectionPanel, InputPanel, PermissionPanel
 from shion.permission_text import permission_summary
 from shion.startup import Startup
 from tools.hooks_config import HookConnection
@@ -2020,10 +2020,20 @@ class PetController(QObject):
             text += "\n" + result.detail
         return text
 
+    def _connection_conflict(self) -> bool:
+        try:
+            return getattr(self.connection.inspect(), "reason", "") == "conflict"
+        except Exception:
+            return False
+
     def _connection_texts(self) -> dict[str, str]:
         ui = self.lines.ui
         # 在路径分隔符后允许换行，窄屏上长路径不会把面板撑出屏幕。
         path = str(self.connection.user).replace("\\", "\\\u200b").replace("/", "/\u200b")
+        if self._connection_conflict():
+            # 一键重连一定会被拒绝：说清楚怎么处理，不给“连接”按钮
+            return {"title": ui("connection_title"), "body": ui("connection_conflict_explain", path=path),
+                    "connect": "", "later": ui("connection_ok")}
         if self._connection_reconnect and not self._connection_onboarding:
             return {"title": ui("connection_title"), "body": ui("connection_reconnect_explain", path=path),
                     "connect": ui("connection_reconnect"), "later": ui("connection_later")}
@@ -2072,9 +2082,11 @@ class PetController(QObject):
         self._connection_waiting = True
         if self._connection_panel is None:
             family = self.bubble.font_family if self.bubble is not None else "Consolas"
-            self._connection_panel = ConnectionPanel(family)
+            self._connection_panel = ConnectionPanel(family, clock=self.window.monotonic_time)
             self._connection_panel.selected.connect(self._connection_selected)
         if not self.hub.permissions.pending():
+            if self._health_panel is not None:
+                self._health_panel.hide()  # 两个置顶面板位置一样，不叠着放
             self._connection_panel.open(self._connection_texts(), self.window.body_rect())
 
     def _sync_connection_prompt(self) -> None:
@@ -2083,7 +2095,8 @@ class PetController(QObject):
             return
         if self._speech.until > self.window.monotonic_time():
             return
-        if any(p is not None and p.isVisible() for p in (self._dialogue, self._input_panel, self._about)):
+        if any(p is not None and p.isVisible()
+               for p in (self._dialogue, self._input_panel, self._about, self._health_panel)):
             return
         if ((self.state.save.connection_prompt == "pending" or self._connection_waiting)
                 and (panel is None or not panel.isVisible())):
@@ -2111,9 +2124,11 @@ class PetController(QObject):
         if self._health_return:
             self._health_return = False
             self.open_health()
-        elif ok and not self._health_auto_done:
-            self._health_auto_done = True
-            self._auto_health_check()
+        else:
+            self.refresh_health()
+            if ok and not self._health_auto_done:
+                self._health_auto_done = True
+                self._auto_health_check()
 
     def reconnect(self) -> None:
         """菜单里的一键重新连接：和面板里点“重新连接”一样（合并写入、有备份）。"""
@@ -2128,22 +2143,40 @@ class PetController(QObject):
             if getattr(result, "kept_statusline", False):
                 message += "\n" + self.lines.ui("connection_statusline_kept")
             self.say(message, priority=Priority.HIGH, category="connection")
+            self._cancel_connection_prompt()
         except (ValueError, OSError) as exc:
             self.say(self.lines.ui("connection_failed", error=str(exc)), priority=Priority.HIGH, category="connection")
+        self.refresh_health()
+
+    def _cancel_connection_prompt(self) -> None:
+        """用户刚移除了连接：排队中或开着的连接 / 重连面板一并撤掉，免得随手一点又写回去。"""
+        if self.state.save.connection_prompt == "pending":
+            self.state.save.connection_prompt = "later"
+            self.scheduler.mark_dirty(self._now())
+            self.scheduler.flush()
+        self._connection_onboarding = False
+        self._connection_waiting = False
+        self._connection_reconnect = False
+        self._health_return = False
+        if self._connection_panel is not None:
+            self._connection_panel.hide()
 
     def set_startup(self, enabled: bool) -> None:
         try:
             self.startup.set_enabled(enabled)
         except (ValueError, OSError) as exc:
             self.say(self.lines.ui("startup_failed", error=str(exc)), priority=Priority.HIGH, category="startup")
+        self.refresh_health()
 
     # ------------------------------------------------------------ 连接体检（3.4，只读）
     def health_inputs(self) -> HealthInputs:
         """现场采一份体检输入。只读：读配置、读注册表、看本进程的服务对象；不写文件、不联网。"""
         now = self._now().timestamp()
+        claude_reason = ""
         try:
             claude = self.connection.inspect()
             claude_state, claude_detail = claude.state, claude.detail
+            claude_reason = getattr(claude, "reason", "")
         except Exception as exc:  # 体检本身不能因为读配置出错而打不开
             claude_state, claude_detail = "error", str(exc)
         try:
@@ -2169,7 +2202,8 @@ class PetController(QObject):
         if stamina_at is None:
             stamina_at = clean_last(self.state.save.seven_day_last).get("at")
         return HealthInputs(
-            now=now, claude_state=claude_state, claude_detail=claude_detail, link_enabled=self.hub.link_enabled,
+            now=now, claude_state=claude_state, claude_detail=claude_detail, claude_reason=claude_reason,
+            link_enabled=self.hub.link_enabled,
             last_cc_event=self._last_cc_event_at, chat_configured=self.desktop_connection.receipt.exists(),
             last_chat_event=self._last_chat_event_at, chatgpt_state=chatgpt_state,
             chatgpt_listening=chatgpt_listening, chatgpt_port=chatgpt_port, link_port=port,
@@ -2186,10 +2220,13 @@ class PetController(QObject):
     def open_health(self) -> None:
         """打开（或刷新）体检面板：每次都现场检查一次。"""
         self._health_offer = False
+        self._health_return = False
+        if self._connection_panel is not None and self._connection_panel.isVisible():
+            self._connection_panel.hide()  # 还没选的提示等体检面板关掉再弹
         if self._health_panel is None:
             from shion.health_ui import HealthPanel
             family = self.bubble.font_family if self.bubble is not None else "Consolas"
-            self._health_panel = HealthPanel(family)
+            self._health_panel = HealthPanel(family, clock=self.window.monotonic_time)
             self._health_panel.action_clicked.connect(self._health_action)
             self._health_panel.recheck_clicked.connect(self.refresh_health)
         self._health_panel.show_items(self.health_items(), self._health_texts())
@@ -2206,8 +2243,9 @@ class PetController(QObject):
         if action == ACT_CONNECT:
             # 未连接：走现有的连接说明面板（先说明要改哪个文件），选完回到体检面板
             self._health_panel.hide()
-            self._health_return = True
             self.open_connection()
+            self._health_return = True
+            self._connection_panel.hold(ARM_DELAY)  # 双击体检里的“连接”不能直接确认写配置
             return
         if action == ACT_RECONNECT:
             self._health_return = True
@@ -2221,7 +2259,6 @@ class PetController(QObject):
             return
         if action in (ACT_STARTUP_ON, ACT_STARTUP_OFF):
             self.set_startup(action == ACT_STARTUP_ON)
-        self.refresh_health()
 
     def _auto_health_check(self) -> None:
         """第一次连接成功后体检一次：全部正常不打扰；有 ⚠️ / ❌ 等气泡空出来再说一句，点诗音打开面板。"""
@@ -2498,7 +2535,7 @@ class PetController(QObject):
         ai_menu = menu.addMenu(ui("menu_ai"))
         ai_menu.setToolTipsVisible(True)  # 连接详情
         claude_menu = provider_menu(ui("menu_claude"), claude_state, claude_activity, None)
-        if connection.state == "stale":
+        if connection.state == "stale" and getattr(connection, "reason", "") != "conflict":
             claude_menu.addAction(ui("connection_reconnect")).triggered.connect(self.reconnect)  # 一键修复
         connection_actions = [claude_menu.addAction(ui("link_manage"))]
         connection_actions[-1].triggered.connect(lambda: self.open_connection())

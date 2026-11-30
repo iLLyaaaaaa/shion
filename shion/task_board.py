@@ -209,6 +209,9 @@ class TaskBoard:
             return
         if task_list.current == task_id and status != "in_progress":
             task_list.current = None
+        if not task_list.items and not task_list.more:
+            self._lists.pop(session, None)  # 删空了就当没有清单，不留 0/0
+            return
         self._touch(session, task_list)
 
     def note_plan(self, session_id: str | None, change: Mapping) -> None:

@@ -3,7 +3,8 @@ import json
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtWidgets import QApplication, QLabel
 
 from shion import health as H
 from shion.health import HealthInputs, age_text, problems, run_checks
@@ -164,6 +165,18 @@ def home_env(env, tmp_path):
     return env
 
 
+def press(e, button):
+    """面板刚重画完的一小段时间按钮不算数（防双击）；等过去再点。"""
+    e.mono[0] += 1.0
+    button.click()
+
+
+def settle():
+    for _ in range(5):
+        QApplication.processEvents()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
 def snapshot_files(*dirs):
     out = {}
     for d in dirs:
@@ -212,12 +225,12 @@ def test_disconnected_connect_button_goes_through_connection_panel(home_env):
     e.ctl.open_health()
     panel = e.ctl._health_panel
     assert panel.items[0].level == H.ERROR
-    panel.button(H.ACT_CONNECT).click()
+    press(e, panel.button(H.ACT_CONNECT))
     assert not panel.isVisible()
     assert not e.ctl.connection.user.exists()  # 只打开了现有的连接说明面板，还没写
     conn = e.ctl._connection_panel
     assert conn.isVisible()
-    conn._connect.click()
+    press(e, conn._connect)
     assert e.ctl.connection.inspect().state == "connected"
     assert panel.isVisible() and panel.items[0].level == H.OK  # 回到体检面板并已重新检查
 
@@ -235,7 +248,7 @@ def test_stale_reconnect_button_uses_existing_reconnect(home_env, monkeypatch):
     e.ctl.open_health()
     panel = e.ctl._health_panel
     assert panel.items[0].level == H.WARN
-    panel.button(H.ACT_RECONNECT).click()
+    press(e, panel.button(H.ACT_RECONNECT))
     assert calls == [1]
     assert connection.inspect().state == "connected"
     assert panel.isVisible() and panel.items[0].level == H.OK
@@ -248,9 +261,9 @@ def test_startup_buttons_use_set_startup(home_env, monkeypatch):
     monkeypatch.setattr(e.ctl, "set_startup", lambda enabled: (calls.append(enabled), original(enabled)))
     e.ctl.open_health()
     panel = e.ctl._health_panel
-    panel.button(H.ACT_STARTUP_ON).click()
+    press(e, panel.button(H.ACT_STARTUP_ON))
     assert e.ctl.startup.inspect() == "enabled"
-    panel.button(H.ACT_STARTUP_OFF).click()
+    press(e, panel.button(H.ACT_STARTUP_OFF))
     assert e.ctl.startup.inspect() == "disabled"
     assert calls == [True, False]
 
@@ -260,7 +273,7 @@ def test_chat_button_uses_existing_flow(home_env, monkeypatch):
     calls = []
     monkeypatch.setattr(e.ctl, "manage_desktop_chat", lambda remove=False: calls.append(remove))
     e.ctl.open_health()
-    e.ctl._health_panel.button(H.ACT_CHAT_CONNECT).click()
+    press(e, e.ctl._health_panel.button(H.ACT_CHAT_CONNECT))
     assert calls == [False]
     assert e.ctl._health_panel.isVisible()
 
@@ -314,3 +327,184 @@ def test_first_successful_connect_with_problem_speaks_and_click_opens(home_env):
     for _ in range(20):
         e.advance(1)
     assert not any(notice in str(s) for s in e.said)
+
+
+# ---------------------------------------------------------------- 审查后的修复
+
+def layout_of(panel):
+    """每一行文字的几何；同时检查行没有塌、没有互相叠住。"""
+    settle()
+    rows = [panel.findChild(QLabel, "healthText_" + i.key) for i in panel.items]
+    for above, below in zip(rows, rows[1:]):
+        assert above.isVisible() and above.height() > 0
+        assert below.geometry().top() >= above.geometry().bottom(), (above.text(), below.text())
+    for item in panel.items:
+        if item.action:
+            button = panel.button(item.action)
+            assert button.isVisible() and button.height() >= 15, item.action
+    assert panel.height() == panel.layout().sizeHint().height()
+    return panel.height(), [r.geometry().getRect() for r in rows]
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_redraw_while_visible_keeps_the_layout(home_env, lang):
+    e = home_env
+    e.ctl.set_language(lang)
+    e.ctl.open_health()
+    panel = e.ctl._health_panel
+    first = layout_of(panel)
+    for _ in range(3):
+        panel.recheck_clicked.emit()
+        assert layout_of(panel) == first
+    press(e, panel.button(H.ACT_STARTUP_ON))  # 开关按钮点完也重画
+    layout_of(panel)
+    for other in LANGS:
+        e.ctl.set_language(other)
+        layout_of(panel)
+    e.ctl.open_health()  # 开着时从菜单再打开
+    layout_of(panel)
+
+
+def test_double_click_does_not_toggle_startup_back(home_env):
+    e = home_env
+    e.ctl.open_health()
+    panel = e.ctl._health_panel
+    press(e, panel.button(H.ACT_STARTUP_ON))
+    panel.button(H.ACT_STARTUP_OFF).click()  # 双击的第二下
+    assert e.ctl.startup.inspect() == "enabled"
+    press(e, panel.button(H.ACT_STARTUP_OFF))
+    assert e.ctl.startup.inspect() == "disabled"
+
+
+def test_double_click_connect_does_not_confirm_writing(home_env):
+    e = home_env
+    e.ctl.open_health()
+    press(e, e.ctl._health_panel.button(H.ACT_CONNECT))
+    confirm = e.ctl._connection_panel._connect
+    confirm.click()
+    assert not e.ctl.connection.user.exists() and e.ctl._connection_panel.isVisible()
+    press(e, confirm)
+    assert e.ctl.connection.inspect().state == "connected"
+
+
+def make_stale(connection):
+    settings = json.loads(connection.user.read_text(encoding="utf-8"))
+    settings["hooks"].pop("TaskCreated")
+    connection.user.write_text(json.dumps(settings), encoding="utf-8")
+
+
+def make_conflict(connection):
+    connection.connect("zh")
+    make_stale(connection)
+    settings = json.loads(connection.user.read_text(encoding="utf-8"))
+    settings["statusLine"] = {"type": "command", "command": "my-own-statusline"}
+    connection.user.write_text(json.dumps(settings), encoding="utf-8")
+
+
+def test_plain_stale_has_no_conflict_reason(home_env):
+    c = home_env.ctl.connection
+    c.connect("zh")
+    make_stale(c)
+    assert (c.inspect().state, c.inspect().reason) == ("stale", "")
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_conflict_explains_instead_of_promising_one_click(home_env, lang):
+    e = home_env
+    e.ctl.set_language(lang)
+    ui = e.ctl.lines.ui
+    c = e.ctl.connection
+    make_conflict(c)
+    assert (c.inspect().state, c.inspect().reason) == ("stale", "conflict")
+    before = c.user.read_bytes()
+    e.ctl.greet_startup(False)
+    e.advance(60)
+    panel = e.ctl._connection_panel
+    assert panel.isVisible() and not panel._connect.isVisible()
+    assert panel._later.text() == ui("connection_ok")
+    assert panel._detail.text().startswith(ui("connection_conflict_explain", path="")[:12])
+    panel._later.click()
+    e.advance(60)
+    assert not panel.isVisible()
+    menu = e.ctl.build_menu()
+    claude = find_action(find_action(menu, ui("menu_ai")).menu(), ui("menu_claude")).menu()
+    assert ui("connection_reconnect") not in [a.text() for a in claude.actions()]
+    e.ctl.open_health()
+    row = e.ctl._health_panel.items[0]
+    assert row.level == H.WARN and row.action is None and row.text == ui("health_claude_conflict")
+    assert c.user.read_bytes() == before
+
+
+def test_conflict_instructions_actually_work(home_env):
+    """提示里写的办法：先断开并移除配置，再连接；用户自己的状态栏保留。"""
+    e = home_env
+    c = e.ctl.connection
+    make_conflict(c)
+    e.ctl.disconnect()
+    assert c.inspect().state == "disconnected"
+    assert "my-own-statusline" in c.user.read_text(encoding="utf-8")
+    e.ctl.reconnect()
+    assert c.inspect().state == "connected"
+    e.ctl.disconnect()
+    assert json.loads(c.user.read_text(encoding="utf-8"))["statusLine"]["command"] == "my-own-statusline"
+
+
+@pytest.mark.parametrize("shown", [False, True])
+def test_disconnect_cancels_pending_reconnect_prompt(home_env, shown):
+    e = home_env
+    c = e.ctl.connection
+    c.connect("zh")
+    make_stale(c)
+    e.ctl.greet_startup(False)
+    if shown:
+        e.advance(60)
+        assert e.ctl._connection_panel.isVisible()
+    e.ctl.disconnect()
+    for _ in range(60):
+        e.advance(1)
+    panel = e.ctl._connection_panel
+    assert panel is None or not panel.isVisible()
+    assert not e.ctl._connection_waiting and not e.ctl._connection_reconnect
+    assert c.inspect().state == "disconnected"
+
+
+def test_disconnect_also_ends_pending_onboarding(home_env):
+    e = home_env
+    e.ctl.connection.connect("zh")
+    e.data.connection_prompt = "pending"
+    e.ctl.disconnect()
+    assert e.data.connection_prompt == "later"
+
+
+def test_open_health_panel_follows_menu_actions(home_env):
+    e = home_env
+    e.ctl.open_health()
+    panel = e.ctl._health_panel
+    row = lambda key: next(i for i in panel.items if i.key == key)
+    assert row("claude").level == H.ERROR
+    e.ctl.reconnect()
+    assert row("claude").level == H.OK
+    e.ctl.disconnect()
+    assert row("claude").level == H.ERROR
+    e.ctl.set_startup(True)
+    assert row("startup").level == H.OK
+
+
+def test_health_and_connection_panels_never_overlap(home_env):
+    e = home_env
+    c = e.ctl.connection
+    c.connect("zh")
+    make_stale(c)
+    e.ctl.greet_startup(False)  # 重连提示排队中
+    e.ctl.open_health()
+    for _ in range(60):
+        e.advance(1)
+    assert e.ctl._connection_panel is None or not e.ctl._connection_panel.isVisible()
+    e.ctl._health_panel._close.click()
+    for _ in range(5):
+        e.advance(1)
+    assert e.ctl._connection_panel.isVisible()  # 关掉体检后照常提示
+    e.ctl.open_health()  # 提示开着时打开体检：让开
+    assert not e.ctl._connection_panel.isVisible()
+    e.ctl.open_connection()  # 反过来：菜单打开连接面板时体检让开
+    assert e.ctl._connection_panel.isVisible() and not e.ctl._health_panel.isVisible()

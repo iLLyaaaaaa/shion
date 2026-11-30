@@ -115,8 +115,10 @@ class ConnectionPanel(QWidget):
     """首次引导/连接确认共用的鼠标面板，不接收键盘焦点。"""
     selected = Signal(bool)
 
-    def __init__(self, font_family: str = "Consolas"):
+    def __init__(self, font_family: str = "Consolas", clock: Callable[[], float] = time.monotonic):
         super().__init__()
+        self._clock = clock
+        self._armed_at = 0.0
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
                             | Qt.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -156,6 +158,7 @@ class ConnectionPanel(QWidget):
         self._title.setText(texts["title"])
         self._detail.setText(texts["body"])
         self._connect.setText(texts["connect"])
+        self._connect.setVisible(bool(texts["connect"]))  # 空字符串：这种情况点“连接”也办不到
         self._later.setText(texts["later"])
         # 首次显示前 Qt 的 word-wrap sizeHint 会低估长正文高度；按实际宽度定高。
         self.ensurePolished()
@@ -169,7 +172,13 @@ class ConnectionPanel(QWidget):
     def follow(self, body) -> None:
         position_dialog(self, body)
 
+    def hold(self, seconds: float) -> None:
+        """这么久之内点“连接”不算（别处刚点过按钮、面板正好弹在鼠标下时用）。"""
+        self._armed_at = self._clock() + seconds
+
     def _choose(self, connect: bool) -> None:
+        if connect and self._clock() < self._armed_at:
+            return
         self.hide()
         self.selected.emit(connect)
 

@@ -5,11 +5,14 @@
 """
 from __future__ import annotations
 
+import time
+from typing import Callable
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from shion.health import HealthItem
-from shion.panel import STYLE, MouseOnlyButton
+from shion.panel import ARM_DELAY, STYLE, MouseOnlyButton
 from shion.windowing import position_dialog
 
 HEALTH_WIDTH = 460
@@ -20,8 +23,10 @@ class HealthPanel(QWidget):
     recheck_clicked = Signal()
     closed = Signal()
 
-    def __init__(self, font_family: str = "Consolas"):
+    def __init__(self, font_family: str = "Consolas", clock: Callable[[], float] = time.monotonic):
         super().__init__()
+        self._clock = clock
+        self._armed_at = 0.0  # 刚重画完的这之前，行内按钮点了不算
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
                             | Qt.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -67,6 +72,7 @@ class HealthPanel(QWidget):
         while self._rows.count():
             widget = self._rows.takeAt(0).widget()
             if widget is not None:
+                widget.hide()
                 widget.deleteLater()
         self._buttons = {}
         text_width = self.width() - 24 - 28 - 8
@@ -95,7 +101,7 @@ class HealthPanel(QWidget):
             button = buttons.get(item.key)
             if button is not None:
                 self._rows.addWidget(text, row, 1)
-                button.clicked.connect(lambda _=False, a=item.action: self.action_clicked.emit(a))
+                button.clicked.connect(lambda _=False, a=item.action: self._on_action(a))
                 self._rows.addWidget(button, row, 2, Qt.AlignTop | Qt.AlignRight)
                 self._buttons[item.action] = button
                 width -= button_col + self._rows.horizontalSpacing()
@@ -106,8 +112,18 @@ class HealthPanel(QWidget):
             text.ensurePolished()
             text.setFixedWidth(max(120, width))
             text.setFixedHeight(text.heightForWidth(text.width()))
+            # 面板已经显示时，新控件要等下一轮事件才显示；不先 show，下面算高度会漏掉它们，整张面板塌掉
+            for widget in (icon, text, button):
+                if widget is not None:
+                    widget.show()
+        # 重画会把新按钮放在刚点过的位置（打开 ↔ 关掉），稍等一下再生效，免得双击来回改
+        self._armed_at = self._clock() + ARM_DELAY
         self.layout().activate()
         self.setFixedHeight(self.layout().sizeHint().height())
+
+    def _on_action(self, action: str) -> None:
+        if self._clock() >= self._armed_at:
+            self.action_clicked.emit(action)
 
     def button(self, action: str):
         """测试用：取某个动作的按钮。"""
