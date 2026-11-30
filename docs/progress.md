@@ -4,6 +4,15 @@
 
 ## 当前状态总览
 
+### 2026-12-01 移除 shion-v34 worktree
+
+- 扫描 `shion-v34`（不跟进链接）：reparse point 0 个（S1～S4 临时建的 `.venv` junction 当时用完就解除了），没有需要解除的。扫描和移除之间又扫了一次，仍是 0。移除前确认：工作区干净；用户级 CC 配置、聊天联动备份、开机自启和运行中的进程都没有指向它；装着的诗音在独立目录。
+- `git worktree remove`（没加 `--force`）报 `failed to delete ... Permission denied`，退出码 255：目录内容已删空、git 里的登记已清除（`git worktree list` 只剩主目录），只剩**空文件夹** `D:\desktop\work\shion-v34`。非递归删除这个空目录提示“被另一个进程占用”，很可能是以它为工作目录的这个会话；没有强删、没结束进程。关掉（归档）该会话后手动删掉即可。
+- 主仓库 `.venv` 前后一致：80002 个文件、8,710,038,574 字节，里面 0 个 reparse point，依赖能导入、pytest 能启动。扫描时 `.venv\preview-run\phase1-acl` 下有一些早先权限测试留下的无权限目录，前后都跳过。
+- 分支 `feature/v34` 保留（`e5fabdf`）；标签和远端未动。
+- 被忽略的内容随移除删除。删之前复制到主目录 `build/3.4.0-evidence/`（106 个文件，逐个核对 SHA-256）：两次打包和替换记录（`3.4.0`、`3.4.0-hover`，里面有旧安装备份的位置）、`v34-s1`～`s4` 日志与截图、`bundle-check`、`probe-task-events`、打包报告和日志、`Shion-3.4.0-win64.zip`。没留 `build/pyinstaller`、解包目录 `dist/Shion` 和发布后重新下载的那份 ZIP。发布说明在主目录 `build/release-notes-3.4.0.md`。证据里的 `start_replacer.cmd` 指向已删除的 `dist/Shion`，**不能再双击使用**。
+- 下一步：删掉空文件夹。本条记录只在本地，未推送。
+
 ### 2026-11-30 诗音 3.4.0 · 已发布
 
 - 用户确认后发布。`origin/master` 从 `d6be39a` 快进到 `711c935`（23 个提交），附注标签 `v3.4.0` 指向 `711c935`。只推了 `master` 和 `v3.4.0`，没推 `backup`。
