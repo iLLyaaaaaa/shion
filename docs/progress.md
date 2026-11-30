@@ -4,6 +4,17 @@
 
 ## 当前状态总览
 
+### 2026-11-30 诗音 3.3.1-A · 预热失败退避重试（未发布）
+
+- 依据 `docs/v331-plan.md` 第 A 部分，只改 `shion/v3_prewarm.py`，新建 `tests/test_v3_prewarm.py`；B（替换器等待提示）未动。
+- 预热失败不再永久跳过：按 1 / 4 / 15 / 60 秒退避重试，失败 5 次后放弃。失败记录只存次数、重试时间、是否放弃，不存异常对象（MemoryError 的 traceback 会拖住整帧图像）。
+- 捏脸素材、反应脸任务被取消或失败后从 `requested` 移除，可以再请求；取消不算失败。
+- 放弃后 `side_ready()` 把该项当作就绪，换边照样进行（主线程现算一次，卡约 45～130ms），不会再卡在当前表情。
+- 新增日志 `shion.v3.prewarm`：每项第一次失败 WARNING（带异常栈），之后 DEBUG，放弃时再一条 WARNING；重试成功记 INFO。`Prewarmer.__init__` 写明 `settings` 必须是窗口持有的可变对象（`_evict` 依赖它的 `expression` 实时）。
+- 测试：新测试 8 条；相关 5 个文件（`test_v3_prewarm`、`test_v3_prewarm_thread`、`test_v3_side`、`test_v3_display`、`test_v3_gestures`）一起跑 148 过、1 失败，失败项见下；未跑全仓。
+- 已知不稳定测试：`test_v3_gestures.py::test_lift_shake_and_landing_never_clip_visible_pixels[320]`，5 个文件一起跑时偶发 1 像素裁切，单独跑通过，与本改动无关。
+- 下一步：3.3.1-B（替换器收进仓库并显示谁在占用）。
+
 ### 2026-11-29 诗音 3.3.0 · 已发布
 
 - `master` 从 `a7fe9ac` 快进到 `1e5141d`，向 `origin/master` 推送 15 个提交。附注标签 `v3.3.0` 指向 `1e5141d`。只推了 `master` 和 `v3.3.0`。

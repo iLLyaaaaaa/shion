@@ -9,16 +9,30 @@
 from __future__ import annotations
 
 import atexit
+import logging
 import queue
 import sys
 import threading
+import time
 from concurrent.futures import Future
-from dataclasses import replace
+from dataclasses import dataclass, replace
+
+log = logging.getLogger("shion.v3.prewarm")
 
 EYE_STEP = 0.05
 CHEEK_KEY = "cheek-prepare"  # pending/requested 里捏脸素材任务的键前缀
 EYE_MIN = 0.1
 FRAME_LIMIT = 64  # 与 HeadSurface.compose 的上限相同
+RETRY_DELAYS = (1.0, 4.0, 15.0, 60.0)  # 第 n 次失败后等多久再试（秒）
+MAX_FAILURES = 5                       # 第 5 次失败后放弃
+
+
+@dataclass
+class _Failure:
+    """某一项预热的失败记录。不存异常对象：MemoryError 的 traceback 会拖住整帧图像的局部变量。"""
+    count: int
+    retry_at: float  # monotonic
+    gave_up: bool = False
 
 
 class InlineExecutor:
@@ -172,7 +186,10 @@ class Prewarmer:
 
     _pool: _BackgroundExecutor | None = None
 
-    def __init__(self, renderer, settings, executor=None):
+    def __init__(self, renderer, settings, executor=None, clock=None):
+        """`settings` 必须是窗口持有的那个可变对象（窗口原地改它的 expression）：
+        `_evict` 靠它的 `expression` 是实时的来保护当前表情。窗口若改成整体替换
+        settings，淘汰保护会悄悄失效。clock 默认 time.monotonic，测试可注入。"""
         self.surface = renderer.head_surface
         _locked(self.surface)
         self.settings = settings
@@ -181,7 +198,9 @@ class Prewarmer:
         # 只记捏脸素材、反应脸这类“做一次就一直在”的任务；头部帧按“在缓存里或在排队”判重，
         # 被缓存淘汰后可以再请求（S7 审查第 2 条）。
         self.requested: set[tuple] = set()
-        self.failed: set[tuple] = set()
+        # 失败过的项：退避期内不再提交；失败 MAX_FAILURES 次后放弃（换边改为主线程现算）。
+        self.failed: dict[tuple, _Failure] = {}
+        self._clock = clock or time.monotonic
         self.closed = False
 
     _atexit = False
@@ -206,13 +225,24 @@ class Prewarmer:
         frames = self.surface.frames
         for level in levels:
             key = (expression, round(level, 5))
-            if key in frames or key in self.pending or key in self.failed:
+            if key in frames or key in self.pending or self._blocked(key):
                 continue
             self.pending[key] = self.executor.submit(self._build, settings, level)
+
+    def _blocked(self, key) -> bool:
+        """失败过、还在退避期内或已经放弃的项不提交。"""
+        f = self.failed.get(key)
+        return f is not None and (f.gave_up or self._clock() < f.retry_at)
+
+    def _gave_up(self, key) -> bool:
+        f = self.failed.get(key)
+        return f is not None and f.gave_up
 
     def request_cheek(self, expression: str) -> None:
         """后台准备该表情的捏脸素材（否则第一次捏脸或第一次换到该表情时主线程卡一下）。"""
         key = (CHEEK_KEY, expression)
+        if self._blocked(key):
+            return
         if key in self.requested or not self.surface.cheek.config:
             return
         self.requested.add(key)
@@ -222,7 +252,7 @@ class Prewarmer:
     def request_reactions(self, expressions, faces) -> None:
         """后台建反应脸补丁：各状态表情的“擦除”补丁、各反应脸的睁眼补丁。"""
         key = (CHEEK_KEY, "reactions")
-        if key in self.requested:
+        if self._blocked(key) or key in self.requested:
             return
         self.requested.add(key)
         self.pending[key] = self.executor.submit(self._prepare_reactions, tuple(expressions), tuple(faces))
@@ -273,11 +303,19 @@ class Prewarmer:
         return True
 
     def side_ready(self, expression: str) -> bool:
-        """换边用：该表情的睁眼帧、闭眼档、捏脸素材都已就绪（主线程换过去不会现算）。"""
+        """换边用：该表情的睁眼帧、闭眼档、捏脸素材都已就绪（主线程换过去不会现算）。
+        已放弃预热的项也算就绪：换过去时主线程现算一次（卡约 45～130ms），但不会永远换不过去。"""
         frames = self.surface.frames
         cheek = self.surface.cheek
-        return ((expression, 1.0) in frames and (expression, BLINK_LEVELS[0]) in frames
-                and (not cheek.config or expression in self.surface._v3_cheek_done))
+        open_key, closed_key = (expression, 1.0), (expression, BLINK_LEVELS[0])
+        return (self._ready_or_dead(open_key, open_key in frames)
+                and self._ready_or_dead(closed_key, closed_key in frames)
+                and (not cheek.config
+                     or self._ready_or_dead((CHEEK_KEY, expression),
+                                            expression in self.surface._v3_cheek_done)))
+
+    def _ready_or_dead(self, key, present: bool) -> bool:
+        return present or self._gave_up(key)
 
     def cancel_blinks(self) -> None:
         """互动时不让后台继续合成眨眼帧（它们会占着锁，主线程渲染要等）。排队中的取消，
@@ -300,12 +338,17 @@ class Prewarmer:
                 continue
             del self.pending[key]
             if future.cancelled():
+                if key[0] == CHEEK_KEY:
+                    self.requested.discard(key)  # 被取消不算失败，以后还能再请求
                 continue
             try:
                 frame = future.result()
-            except Exception:  # 预热失败不影响显示：主线程会照常同步合成；这一项不再重试
-                self.failed.add(key)
+            except Exception as error:  # 预热失败不影响显示：主线程会照常同步合成；退避后再试
+                self._record_failure(key, error)
                 continue
+            previous = self.failed.pop(key, None)
+            if previous is not None:
+                log.info("预热重试成功 key=%s 第 %d 次尝试", key, previous.count + 1)
             if key[0] == CHEEK_KEY:
                 continue
             if frame is None or self.closed:
@@ -315,6 +358,24 @@ class Prewarmer:
                 added += 1
             self._evict(frames)
         return added
+
+    def _record_failure(self, key, error) -> None:
+        """记一次失败并安排退避。异常只在这里交给日志当场格式化，不留引用。"""
+        if key[0] == CHEEK_KEY:
+            self.requested.discard(key)  # 否则 requested 判重会让它永远不再提交
+        f = self.failed.get(key)
+        count = 1 if f is None else f.count + 1
+        if count >= MAX_FAILURES:
+            self.failed[key] = _Failure(count, float("inf"), gave_up=True)
+        else:
+            delay = RETRY_DELAYS[min(count - 1, len(RETRY_DELAYS) - 1)]
+            self.failed[key] = _Failure(count, self._clock() + delay)
+        if count == 1:
+            log.warning("预热失败 key=%s，%.0f 秒后重试", key, RETRY_DELAYS[0], exc_info=error)
+        else:
+            log.debug("预热再次失败 key=%s 第 %d 次：%r", key, count, error)
+        if count >= MAX_FAILURES:
+            log.warning("预热放弃 key=%s，已失败 %d 次，换边/显示改为主线程现算", key, count)
 
     def _evict(self, frames) -> None:
         """超过上限时从最旧的开始淘汰，但先不动当前表情的帧（它的睁眼帧可能很久没被访问）。"""
