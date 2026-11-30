@@ -1,6 +1,8 @@
 """tools/replacer：替换器和 cmd 生成器。不真正调用 PowerShell，进程列表全部注入。"""
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -263,6 +265,32 @@ def test_timeout_records_processes(tmp_path):
     assert not (env.evidence / "replacement.lock").exists()
 
 
+@pytest.mark.parametrize("stop", [EOFError, KeyboardInterrupt])
+def test_confirm_refused_changes_nothing(tmp_path, stop):
+    env = _setup(tmp_path)
+    _manifest(env)
+
+    def ask(_):
+        raise stop
+
+    probe = Probe([])
+    assert rw.main(env.args + ["--confirm"], probe=probe, out=lambda s: None, ask=ask) == 2
+    assert probe.calls == 0
+    assert sorted(p.name for p in env.evidence.iterdir()) == ["source-manifest.json"]
+    assert [p.name for p in env.target.parent.iterdir()] == ["Shion-dev"]
+
+
+def test_confirm_accepted_replaces(tmp_path):
+    env = _setup(tmp_path)
+    _manifest(env)
+    t = FakeTime()
+    asked, out = [], []
+    code = rw.main(env.args + ["--confirm"], probe=Probe([]), clock=t.clock, sleep=t.sleep, out=out.append,
+                   ask=asked.append)
+    assert code == 0 and asked == [""]
+    assert out[-1] == "替换与校验已完成。"
+
+
 def test_write_manifest_refuses_overwrite(tmp_path):
     env = _setup(tmp_path)
     _manifest(env)
@@ -297,6 +325,8 @@ def test_render_real_template():
     assert f'set "SHION_TARGET={TARGET}"' in text
     assert text.count("\n") == text.count("\r\n") > 10
     assert text.rstrip().endswith("pause")
+    assert text.isascii()
+    assert " --confirm " in text
     lowered = text.lower()
     assert "taskkill" not in lowered and "stop-process" not in lowered
     assert '--evidence "%~dp0."' in text
@@ -309,6 +339,32 @@ def test_render_real_template():
 def test_render_rejects_bad_targets(target):
     with pytest.raises(ValueError):
         mc.render("@@VERSION@@ @@TARGET@@", "3.3.1", target)
+
+
+def test_render_rejects_non_ascii():
+    template = mc.TEMPLATE.read_text(encoding="utf-8")
+    with pytest.raises(ValueError):
+        mc.render(template, "3.3.1", "X:\\应用\\Shion")
+    with pytest.raises(ValueError):
+        mc.render(template + "echo 中文\n", "3.3.1", TARGET)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs cmd.exe")
+@pytest.mark.parametrize("codepage", [936, 437, 65001])
+def test_rendered_cmd_runs_line_by_line(tmp_path, codepage):
+    """真的交给 cmd 执行；调用 Python 的那行换成 echo，不会碰任何安装目录。"""
+    lines = mc.render(mc.TEMPLATE.read_text(encoding="utf-8"), "3.3.1", TARGET).split("\r\n")
+    calls = [i for i, line in enumerate(lines) if line.startswith('"%SHION_REPO%')]
+    assert len(calls) == 1
+    lines[calls[0]] = 'echo CALL "%SHION_VERSION%" "%SHION_TARGET%"'
+    script = tmp_path / "start_replacer.cmd"
+    script.write_bytes("\r\n".join(lines).encode("ascii"))
+    done = subprocess.run(f"cmd /d /c chcp {codepage} >nul & call .\\{script.name}", cwd=tmp_path,
+                          input=b"\r\n", capture_output=True, timeout=60,
+                          creationflags=subprocess.CREATE_NEW_CONSOLE)  # 独立控制台，chcp 不影响测试进程
+    text = (done.stdout + done.stderr).decode("ascii", "replace")
+    assert f'CALL "3.3.1" "{TARGET}"' in text
+    assert done.stderr == b""
 
 
 def test_render_rejects_bad_version_and_template():
