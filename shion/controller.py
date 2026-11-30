@@ -59,6 +59,7 @@ STALE_PAUSE_GRACE = timedelta(minutes=30)  # 和工具最长保持时间一致�
 
 TICK_MS = 100
 ACTIVITY_REPEAT = timedelta(seconds=3)  # 同一句“在干什么”这么久内不重复弹
+TASK_EVENT_TYPES = ("task_created", "task_done", "subagent_start", "subagent_stop")  # 3.4 只观察的 hook 事件
 ROOT = Path(__file__).resolve().parent.parent
 CONTINUE_SEND_TIMEOUT_MS = 10_000
 
@@ -145,6 +146,7 @@ class PetController(QObject):
         self._connection_panel: Optional[ConnectionPanel] = None
         self._connection_onboarding = False
         self._connection_waiting = False
+        self._connection_reconnect = False  # 启动时发现连接失效（如升级后事件变多）：面板改成“重新连接”
         self.menu_content = MenuContent()
         self._autostart = autostart
         self._now_fn = now_fn
@@ -530,6 +532,20 @@ class PetController(QObject):
             self.state.save.connection_prompt = "pending" if first_start else "skipped"
             self.scheduler.mark_dirty(self._now())
             self.scheduler.flush()
+        self._check_stale_connection()
+
+    def _check_stale_connection(self) -> None:
+        """启动时连接失效（升级后 hook 事件变多、路径换了等）：等时机合适时弹“重新连接”面板，不静默失效。
+        首次引导还没选时让给引导面板；每次启动最多提示一次。"""
+        if self.state.save.connection_prompt == "pending":
+            return
+        try:
+            stale = self.connection.inspect().state == "stale"
+        except Exception:
+            stale = False
+        if stale:
+            self._connection_reconnect = True
+            self._connection_waiting = True
 
     def say_text(self, text: str, *, priority: Priority = Priority.LOW,
                  category: str = "claude_working") -> bool:
@@ -1011,6 +1027,10 @@ class PetController(QObject):
             detail = None  # 兼容旧 hook：回复/计划内容不显示、不记录
         meta = meta or {}
         session, tool_id = meta.get("session"), meta.get("tool_id")
+        if etype in TASK_EVENT_TYPES:
+            # 3.4 任务进度（只观察）：不算工作、不触发小动作；标题只在内存，日志只记类型和会话
+            log.info("收到事件：%s %s", etype, session or "")
+            return
         if etype == "budget_pause":
             hold = self.hub.budget_pauses().get(session)
             already_shown = self._checkpoint is not None and self._checkpoint.daily_hold is hold and hold is not None
@@ -1954,6 +1974,9 @@ class PetController(QObject):
         ui = self.lines.ui
         # 在路径分隔符后允许换行，窄屏上长路径不会把面板撑出屏幕。
         path = str(self.connection.user).replace("\\", "\\\u200b").replace("/", "/\u200b")
+        if self._connection_reconnect and not self._connection_onboarding:
+            return {"title": ui("connection_title"), "body": ui("connection_reconnect_explain", path=path),
+                    "connect": ui("connection_reconnect"), "later": ui("connection_later")}
         return {"title": ui("connection_title"), "body": ui("connection_explain", path=path),
                 "connect": ui("connection_accept"),
                 "later": ui("connection_later" if self._connection_onboarding else "panel_cancel")}
@@ -2023,6 +2046,7 @@ class PetController(QObject):
             self.scheduler.flush()
         self._connection_onboarding = False
         self._connection_waiting = False
+        self._connection_reconnect = False
         if connect:
             try:
                 result = self.connection.connect(self.lines.lang)
@@ -2032,6 +2056,12 @@ class PetController(QObject):
                 self.say(message, priority=Priority.HIGH, category="connection")
             except (ValueError, OSError) as exc:
                 self.say(self.lines.ui("connection_failed", error=str(exc)), priority=Priority.HIGH, category="connection")
+
+    def reconnect(self) -> None:
+        """菜单里的一键重新连接：和面板里点“重新连接”一样（合并写入、有备份）。"""
+        if self._connection_panel is not None:
+            self._connection_panel.hide()
+        self._connection_selected(True)
 
     def disconnect(self) -> None:
         try:
@@ -2306,6 +2336,8 @@ class PetController(QObject):
         ai_menu = menu.addMenu(ui("menu_ai"))
         ai_menu.setToolTipsVisible(True)  # 连接详情
         claude_menu = provider_menu(ui("menu_claude"), claude_state, claude_activity, None)
+        if connection.state == "stale":
+            claude_menu.addAction(ui("connection_reconnect")).triggered.connect(self.reconnect)  # 一键修复
         connection_actions = [claude_menu.addAction(ui("link_manage"))]
         connection_actions[-1].triggered.connect(lambda: self.open_connection())
         claude_menu.addAction(ui("link_disable" if self.hub.link_enabled else "link_enable")).triggered.connect(

@@ -82,6 +82,14 @@ def check_connection(value: str) -> dict:
     require(connection.inspect().state == "stale", "stale")
     connection.connect()
     require(connection.inspect().state == "connected", "repair")
+    # 3.3 及更早的安装没有任务进度事件：必须判为 stale，重新连接后补齐。
+    legacy = hc.load(connection.user)
+    for event in ("TaskCreated", "TaskCompleted", "SubagentStart", "SubagentStop"):
+        legacy["hooks"].pop(event, None)
+    connection.user.write_text(json.dumps(legacy), encoding="utf-8")
+    require(connection.inspect().state == "stale", "upgrade-stale")
+    connection.connect()
+    require(connection.inspect().state == "connected", "upgrade-reconnect")
     connection.disconnect()
     require(hc.load(connection.user) == original and connection.inspect().state == "disconnected", "disconnect")
     require(hc.load(connection.project) == hc.remove(project), "no-project-restore")

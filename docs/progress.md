@@ -4,6 +4,25 @@
 
 ## 当前状态总览
 
+### 2026-11-30 诗音 3.4.0-S1 · hook 与服务端（分支 `feature/v34`，未推送）
+
+- 依据 `docs/v34-plan.md` S1（含 S0 调整），用户审过。
+- `tools/hooks_config.py` 的 `EVENTS` 加 TaskCreated / TaskCompleted / SubagentStart / SubagentStop（默认 5 秒、无 statusMessage、无 matcher）。
+- `hooks/shion_hook.py`：4 个新事件只观察，发 `task_created` / `task_done` / `subagent_start` / `subagent_stop`，只带会话、`project`、`task_id`、`title`（≤80 字，隐私模式或读档失败不发）、`agent_id`、`agent_type`，永远不输出。PostToolUse 遇到 TaskUpdate、`mcp__ccd_turn__update_plan`、`mcp__ccd_turn__wrap_up` 时把清单变化作为 `task` 附在 `tool_done` 上，原有输出不变；工具名和参数键在 `CLI_TASK_TOOLS` / `CLI_TASK_KEYS` / `DESKTOP_PLAN_TOOLS` / `DESKTOP_PLAN_KEYS` 一张表里，解析失败静默跳过；`task` 超过 3600 字节先截标题再去标题（服务端 `/event` 上限 4096）。
+- `shion/server.py`：`clean_title` / `clean_task_id` / `clean_task`，不合法只丢字段。`shion/controller.py`：4 个新事件入口直接返回（只记类型和会话），不算工作、不触发小动作，S2 再接。
+- 升级兼容：老安装少新事件会被判 `stale`。启动时检查一次，stale 就弹“重新连接”面板（首次引导没选时让给引导，选“以后再说”本次启动不再提示）；stale 时右键菜单 Claude Code 子菜单多一项一键“重新连接”。都走原来的合并写入和备份。三语台词、三语 README 升级说明、`docs/spec.md` 同步；`bundle_smoke.py` 事件表和 `bundle_check.py` 的“老配置升级”检查已加，本次没打包，没跑。
+- 测试：新增 `tests/test_task_events.py`（59 条）、`tests/test_reconnect_ui.py`（18 条）。相关文件（`test_hook`、`test_server`、`test_connection_config`、`test_connection_ui`、`test_install_hooks`、`test_bundle_smoke_env`、`test_lines`、`test_per_session_remote`、`test_session_labels`、`test_interrupt`、`test_hook_latency`、`test_app_server`、`test_controller` 和两个新文件）一起跑（`PYTHONUTF8=1`，日志 `build/v34-s1/related.log`）汇总原文：
+
+  ```
+  5 failed, 579 passed in 275.22s (0:04:35)
+  ```
+
+  5 条失败（`test_hook::test_launch_sets_source_only_on_child_environment`、`test_connection_ui::test_menu_startup_toggle_repair_and_error`、`test_connection_ui::test_source_startup_command_runs_from_unrelated_workdir`、`test_install_hooks::test_scripts_roundtrip_with_backup`、`test_install_hooks::test_install_creates_missing_file`）都是 worktree 没有 `.venv` 的已知项。临时建 `.venv` junction 只重跑这 5 条：`5 passed in 9.05s`（`build/v34-s1/rerun-with-venv.log`），junction 随后已解除。没跑全仓。
+- 踩坑：`find_action` 找不到时抛 AssertionError，不返回 None；`wrap_up` 参数为空也算收尾信号。
+- 下一步：S2 任务进度芯片。另记两条给 S2：
+  - 终端（CLI）里一项任务完成时，TaskCompleted 和 PostToolUse 的 TaskUpdate(completed) 会各来一次，要按任务 ID 去重。
+  - 桌面端清单（`update_plan` 的 `items`）只要有一项状态不认识，hook 和服务端都会把整张 `items` 丢掉；S2 验收时留意有没有清单突然不显示。
+
 ### 2026-11-30 诗音 3.4.0-S0 · 任务事件探针（分支 `feature/v34`，未推送）
 
 - 依据 `docs/v34-plan.md` S0（计划本身也随本次提交进仓库）。新增 `tools/probe_task_events.py`，不改产品代码。hook 只登记在被忽略的 `build/probe-task-events/proj/`，无头运行用 `--setting-sources project --strict-mcp-config`，没碰用户级设置和诗音的 hook。

@@ -144,7 +144,7 @@ She doesn't read your code, doesn't go online, and doesn't chat with the AI on y
 
 No Python required.
 
-**Upgrading from an older version**: your save data, affection and settings carry over. Extract **over the original folder** and neither Claude Code nor Claude Desktop chat needs reconnecting; extract to a **new folder** and you need to reconnect both from Shion (for Claude Desktop chat, disconnect first, then connect; see below). Once the new version shows as connected, you can delete the old folder.
+**Upgrading from an older version**: your save data, affection and settings carry over. Extract **over the original folder** and neither Claude Code nor Claude Desktop chat needs reconnecting; extract to a **new folder** and you need to reconnect both from Shion (for Claude Desktop chat, disconnect first, then connect; see below). Once the new version shows as connected, you can delete the old folder. **Upgrading from 3.3 or earlier to 3.4**: the new version listens to extra hook events for task progress, so the Claude Code connection has to be written once more even when you extract over the original folder. After startup Shion offers **Reconnect**; one click does it (changes are merged and backed up). You can also click **Reconnect** under Claude Code in the right-click menu.
 
 > [!TIP]
 > If Windows SmartScreen says "Windows protected your PC", click **More info → Run anyway**. This warning can appear because the app is not code-signed.

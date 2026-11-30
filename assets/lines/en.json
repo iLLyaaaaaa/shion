@@ -539,6 +539,8 @@
     "connection_title": "Shion",
     "connection_explain": "Connect to Claude Code?\nShion will add hooks and relay statusLine to observe terminal quotas in the user settings below:\n{path}\n\nExisting files are backed up first. Your status bar keeps running and is restored on disconnect; conflicts stop the operation. Other settings are preserved. Old hooks in this project are removed only when running from source. With the exe, run tools\\uninstall_hooks.py in the old project to prevent duplicate events. You can disconnect from the right-click menu later.",
     "connection_accept": "Connect",
+    "connection_reconnect": "Reconnect",
+    "connection_reconnect_explain": "Shion was updated, so its Claude Code connection needs to be written once more (the new version listens to more events, such as task progress). Until then, some features will not work.\nThis changes the user settings below:\n{path}\n\nChanges are merged and the file is backed up first. Other settings are preserved. You can also reconnect later from the Claude Code item in the right-click menu.",
     "connection_later": "Maybe later",
     "connection_success": "Connection settings saved.",
     "connection_backups": "Original file backups:\n{paths}",

@@ -480,7 +480,8 @@ def check_bundle(bundle: Path, evidence: Path, expected_version: str) -> dict:
                 mock.link(Path(env["APPDATA"]) / "Shion")
                 payload = {"session_id": "临时会话", "tool_name": "Read", "tool_input": {"file_path": "测试.txt"},
                            "tool_use_id": "bundle-tool", "notification_type": "idle_prompt",
-                           "last_assistant_message": "不应转发的回复"}
+                           "last_assistant_message": "不应转发的回复", "task_id": "1", "task_subject": "任务标题",
+                           "task_description": "不应转发的描述", "agent_id": "agent-1", "agent_type": "Explore"}
                 record = base / 'statusline-record.json'
                 record.write_text(json.dumps({'version': 1, 'original_raw': json.dumps({
                     'type': 'command', 'command': 'echo SHION-STATUSLINE'})}), encoding='utf-8')
@@ -494,13 +495,18 @@ def check_bundle(bundle: Path, evidence: Path, expected_version: str) -> dict:
                 for event, kind in (("SessionStart", "session_start"), ("UserPromptSubmit", "prompt"),
                                     ("PreToolUse", "working"), ("PostToolUse", "tool_done"),
                                     ("PostToolUseFailure", "tool_error"), ("Stop", "stop"),
-                                    ("Notification", "notification")):
+                                    ("Notification", "notification"), ("TaskCreated", "task_created"),
+                                    ("TaskCompleted", "task_done"), ("SubagentStart", "subagent_start"),
+                                    ("SubagentStop", "subagent_stop")):
                     result = run(["--hook", event], payload)
                     require(not result.stdout and not result.stderr, f"silent-{event}")
                     require(mock.events[-1]["type"] == kind and mock.events[-1]["session"] == "临时会话",
                             f"stdin-event-{event}")
                     if event == "Stop":
                         require("detail" not in mock.events[-1], "stop-no-reply")
+                    if event.startswith(("Task", "Subagent")):
+                        require(not any("不应转发" in str(v) for v in mock.events[-1].values()),
+                                f"observe-only-{event}")
                     if event == "PreToolUse":
                         require("测试.txt" in mock.events[-1]["detail"], "utf8-stdin")
                 for decision in ("allow", "deny", "gone"):

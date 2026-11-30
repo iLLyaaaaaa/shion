@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 EVENTS = [
     "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "Stop",
     "Notification", "StopFailure",
+    # 3.4 任务进度（只观察，默认 5 秒超时，不加 statusMessage）。老安装少这几个，会被判为 stale，界面提示重新连接。
+    "TaskCreated", "TaskCompleted", "SubagentStart", "SubagentStop",
 ]
 TIMEOUTS = {"SessionStart": 15, "PreToolUse": 1900, "PostToolUse": 1900, "PermissionRequest": 180}  # 要等用户点按钮，比各自的等待上限长
 DEFAULT_TIMEOUT = 5

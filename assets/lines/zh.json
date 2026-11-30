@@ -540,6 +540,8 @@
     "connection_title": "诗音 / Shion",
     "connection_explain": "要连接 Claude Code 吗？\n诗音会在下列用户级配置中添加 hooks，并接入 statusLine 观察终端额度：\n{path}\n\n修改前自动备份。已有状态栏会继续运行，断开时恢复原值；发现冲突则停止。其他设置保留。只有源码运行时会移除本项目的旧诗音 hooks；用 exe 连接时，请在旧项目里运行 tools\\uninstall_hooks.py，避免重复触发。之后可从右键菜单断开连接。",
     "connection_accept": "连接",
+    "connection_reconnect": "重新连接",
+    "connection_reconnect_explain": "诗音更新后，和 Claude Code 的连接需要重新写入一次（新版本多了任务进度等事件），否则部分功能不会生效。\n会改动下列用户级配置：\n{path}\n\n合并写入，修改前自动备份，其他设置保留。也可以之后从右键菜单的 Claude Code 里点「重新连接」。",
     "connection_later": "以后再说",
     "connection_success": "连接配置已写入。",
     "connection_backups": "原文件备份：\n{paths}",

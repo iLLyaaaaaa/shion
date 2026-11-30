@@ -1,7 +1,12 @@
 """Claude Code hook 脚本：把事件转发给本机的 Shion 桌宠。
 
 只用标准库。无论发生什么都返回 0、不输出多余内容，绝不能影响 Claude Code。
-用法：shion_hook.py <SessionStart|UserPromptSubmit|PreToolUse|PostToolUse|PostToolUseFailure|PermissionRequest|Stop|Notification>
+用法：shion_hook.py <SessionStart|UserPromptSubmit|PreToolUse|PostToolUse|PostToolUseFailure|PermissionRequest|Stop|Notification
+                     |StopFailure|TaskCreated|TaskCompleted|SubagentStart|SubagentStop>
+
+任务清单（只观察）：TaskCreated / TaskCompleted / SubagentStart / SubagentStop 只把 ID、标题、子代理 ID 发给诗音，
+永远不输出（它们的退出码 2 或决定 JSON 会取消任务、阻止完成或阻止子代理结束）。PostToolUse 遇到 TaskUpdate 和
+桌面端的清单工具时，把清单变化附在 tool_done 上发出，PostToolUse 的输出不变。
 
 停下/继续：PreToolUse 和 PostToolUse 两个检查点在用户点了“停下”时原地等，点“继续”或在 CC 里说话就放行；
 等满上限输出 continue=false 结束这一轮。诗音没开、连不上、出错一律放行。
@@ -40,7 +45,13 @@ EVENTS = {
     "Stop": "stop",
     "Notification": "notification",
     "StopFailure": None,
+    # 只观察：永远不输出任何东西（TaskCreated / TaskCompleted / SubagentStop 的退出码 2 或决定 JSON 会拦住 CC）
+    "TaskCreated": "task_created",
+    "TaskCompleted": "task_done",
+    "SubagentStart": "subagent_start",
+    "SubagentStop": "subagent_stop",
 }
+OBSERVE_ONLY = ("TaskCreated", "TaskCompleted", "SubagentStart", "SubagentStop")
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -464,6 +475,149 @@ def prompt_head(text) -> str:
     return " ".join(text.split())[:PROMPT_HEAD_MAX]
 
 
+TITLE_MAX = 80
+TASK_ID_MAX = 64
+TASK_ITEMS_MAX = 50
+TASK_PAYLOAD_MAX = 3600  # 服务端 /event 请求体上限 4096 字节，留出会话等字段的余量
+AGENT_TYPE_RE = re.compile(r"[A-Za-z0-9_.:\-]{1,64}")
+TASK_STATUSES = ("pending", "in_progress", "completed", "deleted")
+
+# 任务清单工具的名字和参数结构（S0 探针，2026-11-30 实测）。
+# 桌面端 Code 标签的两个是 App 的内部 MCP 工具，名字和参数可能随 App 版本变：改这张表就行，解析失败一律静默跳过。
+CLI_TASK_TOOLS = {"update": "TaskUpdate"}
+CLI_TASK_KEYS = {"id": "taskId", "status": "status"}
+DESKTOP_PLAN_TOOLS = {"plan": "mcp__ccd_turn__update_plan", "wrap": "mcp__ccd_turn__wrap_up"}
+DESKTOP_PLAN_KEYS = {"items": "items", "title": "content", "status": "status",
+                     "advance": "advance", "done": "done", "start": "start"}
+
+
+def task_title(text, limit: int = TITLE_MAX) -> str:
+    """任务标题：同 prompt_head 的清理（去 Cc/Cf、压缩空白），最多 80 字。拿不到返回空串。"""
+    if not isinstance(text, str):
+        return ""
+    text = "".join(c if unicodedata.category(c) not in ("Cc", "Cf") else " " for c in text[:limit * 4])
+    return " ".join(text.split())[:limit]
+
+
+def _task_id(value) -> str:
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if not value or len(value) > TASK_ID_MAX or any(unicodedata.category(c) in ("Cc", "Cf") for c in value):
+        return ""
+    return value
+
+
+def _index(value):
+    """update_plan 的序号：从 1 开始的正整数，不合法返回 None。"""
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= TASK_ITEMS_MAX:
+        return value
+    return None
+
+
+def titles_allowed() -> bool:
+    """隐私模式下、或存档读不到（拿不准是不是隐私模式）时不发标题。"""
+    save = read_save_strict()
+    return save is not None and save.get("privacy_mode") is not True
+
+
+def task_update(tool_name, tool_input, with_titles: bool):
+    """PostToolUse 里的任务清单变化（附在 tool_done 上）。认不出、结构不对返回 None。
+    只取 ID、状态、序号和标题；不取描述、activeForm、recap 等其他内容。"""
+    ti = tool_input if isinstance(tool_input, dict) else {}
+    if tool_name == CLI_TASK_TOOLS["update"]:
+        task_id, status = _task_id(ti.get(CLI_TASK_KEYS["id"])), ti.get(CLI_TASK_KEYS["status"])
+        if not task_id or status not in TASK_STATUSES:
+            return None
+        return {"src": "task", "id": task_id, "status": status}
+    if tool_name == DESKTOP_PLAN_TOOLS["wrap"]:
+        return {"src": "plan", "wrap": True}
+    if tool_name != DESKTOP_PLAN_TOOLS["plan"]:
+        return None
+    k = DESKTOP_PLAN_KEYS
+    out = {"src": "plan"}
+    items = ti.get(k["items"])
+    if isinstance(items, list) and items:
+        parsed = []
+        for item in items[:TASK_ITEMS_MAX]:
+            if not isinstance(item, dict) or item.get(k["status"]) not in TASK_STATUSES:
+                return None
+            entry = {"status": item[k["status"]]}
+            title = task_title(item.get(k["title"])) if with_titles else ""
+            if title:
+                entry["title"] = title
+            parsed.append(entry)
+        out["items"] = parsed
+        if len(items) > TASK_ITEMS_MAX:
+            out["more"] = len(items) - TASK_ITEMS_MAX
+    if ti.get(k["advance"]) is True:
+        out["advance"] = True
+    done = ti.get(k["done"])
+    if isinstance(done, list):
+        indexes = [i for i in (_index(v) for v in done[:TASK_ITEMS_MAX]) if i is not None]
+        if indexes:
+            out["done"] = indexes
+    start = _index(ti.get(k["start"]))
+    if start is not None:
+        out["start"] = start
+    return out if len(out) > 1 else None
+
+
+def fit_task(task: dict) -> dict:
+    """把清单压到请求体上限以内：先缩短、再去掉标题。超过上限的请求会被服务端整条拒收（连 tool_done 一起丢）。"""
+    def size(value) -> int:
+        return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+    if size(task) <= TASK_PAYLOAD_MAX or "items" not in task:
+        return task
+    for limit in (40, 20, 0):
+        items = []
+        for item in task["items"]:
+            item = {"status": item["status"], **({"title": item["title"][:limit]} if limit and "title" in item else {})}
+            items.append(item)
+        fitted = {**task, "items": items}
+        if size(fitted) <= TASK_PAYLOAD_MAX:
+            return fitted
+    return fitted
+
+
+def observe_payload(name: str, data: dict) -> dict:
+    """TaskCreated / TaskCompleted / SubagentStart / SubagentStop 发给诗音的内容。
+    只有会话、项目名、任务 ID、标题（隐私模式或读档失败不发）、子代理 ID 和类型；不发描述和子代理的回复。"""
+    payload = {"type": EVENTS[name], **_session_field(data)}
+    project = project_name(data.get("cwd"))
+    if project:
+        payload["project"] = project
+    if name in ("TaskCreated", "TaskCompleted"):
+        task_id = _task_id(data.get("task_id"))
+        if task_id:
+            payload["task_id"] = task_id
+        title = task_title(data.get("task_subject")) if titles_allowed() else ""
+        if title:
+            payload["title"] = title
+    else:
+        agent = data.get("agent_id")
+        if isinstance(agent, str) and 0 < len(agent) <= 128:
+            payload["agent_id"] = agent
+        agent_type = data.get("agent_type")
+        if isinstance(agent_type, str) and AGENT_TYPE_RE.fullmatch(agent_type):
+            payload["agent_type"] = agent_type
+    return payload
+
+
+def post_tool_task(data: dict):
+    """PostToolUse 附带的任务清单变化；任何异常都当没有（不能影响 PostToolUse 原有的输出）。"""
+    try:
+        tool = data.get("tool_name")
+        if tool not in (CLI_TASK_TOOLS["update"], *DESKTOP_PLAN_TOOLS.values()):
+            return None
+        task = task_update(tool, data.get("tool_input"), tool == DESKTOP_PLAN_TOOLS["plan"] and titles_allowed())
+        return fit_task(task) if task is not None else None
+    except Exception:
+        return None
+
+
 def session_meta(name: str, data: dict) -> dict:
     """事件里附带的会话信息：session_id、tool_use_id；prompt / PreToolUse 附带 CC 进程。
     UserPromptSubmit 另带提示词开头 prompt_head（隐私模式下不发；存档读不到时拿不准是不是隐私模式，也不发）。"""
@@ -499,6 +653,9 @@ def main() -> None:
     can_launch = name == "SessionStart" and read_save().get("claude_link_enabled") is not False
     if not can_launch and shion_running() is False:
         return  # 诗音没开：放行，交回 CC 自己处理
+    if name in OBSERVE_ONLY:
+        request("/event", observe_payload(name, data))
+        return  # 只观察：不输出、不等待、不拉起诗音
     if name == "StopFailure" or (name == "Notification" and
                                  str(data.get("notification_type", "")).startswith("quota_auto_resume_")):
         signal = ('quota_down' if name == 'StopFailure' and data.get('error') == 'rate_limit' else
@@ -527,7 +684,8 @@ def main() -> None:
         if gate is not None:
             emit({"continue": False, "stopReason": gate[1]})
             return
-        request("/event", {"type": "tool_done", **meta})
+        task = post_tool_task(data)
+        request("/event", {"type": "tool_done", **meta, **({"task": task} if task is not None else {})})
         text = take_feedback(session)
         if text:
             emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}})

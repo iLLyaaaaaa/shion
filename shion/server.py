@@ -65,6 +65,82 @@ def clean_prompt_head(value) -> Optional[str]:
     return text
 
 
+TITLE_MAX = 80  # 任务标题（Claude 写的内容）：只存内存、不记日志
+TASK_ID_MAX = 64
+TASK_ITEMS_MAX = 50
+TASK_STATUSES = ("pending", "in_progress", "completed", "deleted")
+AGENT_TYPE_RE = re.compile(r"[A-Za-z0-9_.:\-]{1,64}")
+
+
+def clean_title(value) -> Optional[str]:
+    """任务标题：同 clean_prompt_head 的清理，最多 80 字；不合法返回 None（只丢这个字段）。"""
+    if not isinstance(value, str) or len(value) > TITLE_MAX * 4:
+        return None
+    text = " ".join("".join(c if unicodedata.category(c) not in ("Cc", "Cf") else " " for c in value).split())
+    return text if text and len(text) <= TITLE_MAX else None
+
+
+def clean_task_id(value) -> Optional[str]:
+    if not isinstance(value, str) or not value or len(value) > TASK_ID_MAX:
+        return None
+    if any(unicodedata.category(c) in ("Cc", "Cf") for c in value) or value != value.strip():
+        return None
+    return value
+
+
+def _task_index(value) -> Optional[int]:
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= TASK_ITEMS_MAX:
+        return value
+    return None
+
+
+def clean_task(value) -> Optional[dict]:
+    """tool_done 附带的任务清单变化（hook 的 task_update）。结构不对返回 None，只丢这个字段。
+
+    CLI：{"src": "task", "id", "status"}；桌面端：{"src": "plan", 可选 "items": [{"status", "title"?}…], "more",
+    "advance": true, "done": [序号…], "start": 序号, "wrap": true}。不认识的键忽略。"""
+    if not isinstance(value, dict):
+        return None
+    src = value.get("src")
+    if src == "task":
+        task_id, status = clean_task_id(value.get("id")), value.get("status")
+        if task_id is None or status not in TASK_STATUSES:
+            return None
+        return {"src": "task", "id": task_id, "status": status}
+    if src != "plan":
+        return None
+    out: dict = {"src": "plan"}
+    items = value.get("items")
+    if items is not None:
+        if not isinstance(items, list) or not 0 < len(items) <= TASK_ITEMS_MAX:
+            return None
+        cleaned = []
+        for item in items:
+            if not isinstance(item, dict) or item.get("status") not in TASK_STATUSES:
+                return None
+            entry = {"status": item["status"]}
+            title = clean_title(item.get("title"))
+            if title is not None:
+                entry["title"] = title
+            cleaned.append(entry)
+        out["items"] = cleaned
+        more = value.get("more")
+        if isinstance(more, int) and not isinstance(more, bool) and 0 < more <= 10000:
+            out["more"] = more
+    for key in ("advance", "wrap"):
+        if value.get(key) is True:
+            out[key] = True
+    done = value.get("done")
+    if isinstance(done, list) and len(done) <= TASK_ITEMS_MAX:
+        indexes = [i for i in (_task_index(v) for v in done) if i is not None]
+        if indexes:
+            out["done"] = indexes
+    start = _task_index(value.get("start"))
+    if start is not None:
+        out["start"] = start
+    return out if len(out) > 1 else None
+
+
 def _opt_id(value) -> tuple[bool, str]:
     """可选的 session 字段：(合法, 值)。没有就是 (True, "")。"""
     if value is None:
@@ -121,6 +197,24 @@ def parse_meta(data: dict) -> Optional[dict]:
     head = clean_prompt_head(data.get("prompt_head"))
     if head is not None:
         meta["prompt_head"] = head  # 同上：不合法就忽略
+    # 3.4 任务进度：以下字段不合法都只丢该字段，事件照常
+    task_id = clean_task_id(data.get("task_id"))
+    if task_id is not None:
+        meta["task_id"] = task_id
+    title = clean_title(data.get("title"))
+    if title is not None:
+        meta["title"] = title
+    agent = data.get("agent_id")
+    if isinstance(agent, str) and 0 < len(agent) <= ID_MAX and agent == agent.strip() and not any(
+            unicodedata.category(c) in ("Cc", "Cf") for c in agent):
+        meta["agent_id"] = agent
+    agent_type = data.get("agent_type")
+    if isinstance(agent_type, str) and AGENT_TYPE_RE.fullmatch(agent_type):
+        meta["agent_type"] = agent_type
+    if data.get("type") == "tool_done":
+        task = clean_task(data.get("task"))
+        if task is not None:
+            meta["task"] = task
     return meta
 
 

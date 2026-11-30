@@ -541,6 +541,8 @@
     "connection_title": "詩音 / Shion",
     "connection_explain": "Claude Code に接続しますか？\n次のユーザー設定に hooks を追加し、statusLine 経由でターミナルの使用率を確認します：\n{path}\n\n変更前にバックアップします。既存のステータスバーは引き続き動作し、解除時に元の値へ戻します。競合時は停止し、他の設定は保持します。このプロジェクトの古い hooks の削除はソースからの実行時のみ有効です。exe では旧プロジェクトで tools\\uninstall_hooks.py を実行し、重複を防いでください。接続は右クリックメニューから解除できます。",
     "connection_accept": "接続",
+    "connection_reconnect": "再接続",
+    "connection_reconnect_explain": "Shion が更新されたため、Claude Code との接続をもう一度書き込む必要があります（新しいバージョンではタスクの進捗などのイベントが増えました）。再接続するまで一部の機能は動きません。\n次のユーザー設定を変更します：\n{path}\n\n変更はマージされ、事前にバックアップします。他の設定は保持します。あとで右クリックメニューの Claude Code から「再接続」することもできます。",
     "connection_later": "あとで",
     "connection_success": "接続設定を保存しました。",
     "connection_backups": "元のファイルのバックアップ：\n{paths}",
