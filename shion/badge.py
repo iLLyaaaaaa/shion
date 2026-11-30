@@ -76,6 +76,7 @@ class PauseBadge(QWidget):
                          | Qt.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_AlwaysShowToolTips)  # 从不激活的窗口默认不弹悬停提示
         set_topmost(self, bool(pet.windowFlags() & Qt.WindowStaysOnTopHint))
         self.setFocusPolicy(Qt.NoFocus)
         self.setContextMenuPolicy(Qt.PreventContextMenu)
@@ -196,6 +197,7 @@ class CheckpointPanel(QWidget):
         super().__init__(pet, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
                          | Qt.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_AlwaysShowToolTips)  # 否则被截断的会话名悬停看不到全文
         self.setAttribute(Qt.WA_StyledBackground, True)
         set_topmost(self, bool(pet.windowFlags() & Qt.WindowStaysOnTopHint))
         self.setFocusPolicy(Qt.NoFocus)

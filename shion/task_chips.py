@@ -91,6 +91,7 @@ class TaskChips(QWidget):
         self.pet = pet
         self._available = available if available is not None else pet._screen_avail
         self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_AlwaysShowToolTips)  # 从不激活的窗口默认不弹悬停提示
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setFocusPolicy(Qt.NoFocus)
         self.setContextMenuPolicy(Qt.PreventContextMenu)
