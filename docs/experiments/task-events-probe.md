@@ -76,4 +76,10 @@ TaskCreated 和 TaskCompleted 的键完全一样：
    - 用的是什么工具名，从日志答不了：一条记录都没有；而且探针本来就不记 `tool_name` 的值，只记长度和 `tool_input` 的键。
    - 原因有两种可能，现有数据分不开：(a) 桌面端的任务清单根本不走 TaskCreate / TaskUpdate（与上面看到的工具列表一致）；(b) 桌面端这次没加载项目里的 `.claude/settings.json` hook。如果那次会话里 Claude 读过文件（Read / Glob / Grep），那么连这几个工具的 PostToolUse 也没记到，更像是 (b)；没读过就分不出。
    - 现阶段结论：**桌面端 Code 标签下，没有证据表明诗音能收到任务事件**。S1 之前要先分清 (a)/(b)：例如在同一目录的桌面端会话里让 Claude Read 一个文件，看有没有 PostToolUse 记录。
+   - **第二次桌面端试验（2026-11-30）**：探针先加了三样：`tool_name` 记原文；PostToolUse 加一组 matcher `.*`（覆盖所有工具）；加 SessionStart（只记键名）。用户随后在桌面端开会话"任务清单功能演示"，让 Claude 先 Read 一个文件，再建 3 项清单逐项推进，最后说出工具名。
+     - 探针日志：**没有任何新记录**，SessionStart 和 Read 都没有。
+     - 原因：这个会话的工作目录是 worktree 根目录（App 的会话信息里 `cwd` / `originCwd` 都是根目录），不是 `build/probe-task-events/proj`。Claude 读的也是根目录的 `CLAUDE.md`。根目录的 `.claude/settings.json` 是仓库自带的，没有 hook，所以探针 hook 根本没加载。**这次试验没测到 hook 行为**；第一次桌面端试验很可能也是同一原因，前面 (b) 那条更像是"没在 proj 目录里开会话"。
+     - 工具名（来自那次会话的记录，不是探针）：调用的是 **`mcp__ccd_turn__update_plan`**，收尾时还调了 `mcp__ccd_turn__wrap_up`（它会把最后一项勾掉）。从头到尾没有调用 TaskCreate / TaskUpdate / TodoWrite。Claude 的自述一致：说清单工具是 `mcp__ccd_turn__update_plan`，是桌面 App 自带的，不是 CLI 的 TaskCreate / TaskUpdate。
+     - 参数的键（来自做探针的会话自己的工具定义和那次会话的自述，探针没记到）：`items`（整张清单，每项 `content`、`status`，可选 `session`）、`scope`、`advance`、`done`、`start`。第一次传整张清单，之后每推进一步只传 `{"advance": true}`。**没有任务 ID**，按位置（从 1 开始的序号）指代；每次传 `items` 会整张替换。
+   - **更新后的结论**：桌面端 Code 标签的任务清单走的是 App 的 MCP 工具 `mcp__ccd_turn__update_plan`，不是 Task 工具，所以**桌面端不会有 TaskCreated / TaskCompleted**（(a) 成立）。3.4 若要在桌面端显示进度，只能靠 PostToolUse（matcher `mcp__ccd_turn__update_plan`）去解析它的 `tool_input`，字段、ID、"进行中"的表示方式都和 Task 工具不同。还没验证的：桌面端的 MCP 工具调用会不会触发项目 hook 的 PostToolUse、`tool_input` 实际长什么样。要验证，需要在 `build/probe-task-events/proj` **这个目录本身**开桌面端会话再测一次，先看有没有 SessionStart 记录。
 6. hook 的执行顺序与并行：同一批工具调用的 PostToolUse 顺序不固定，全部按 ID 处理。

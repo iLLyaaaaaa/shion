@@ -19,6 +19,11 @@ What the hook records (nothing else):
   - one exception: for candidate title fields (key names containing
     subject / title / content / activeForm / description) the first 12
     characters, so we can tell which field is the title.
+  - the top-level tool_name verbatim (a tool name is not private), and
+    which hook group fired (--group, so overlapping matchers can be told
+    apart)
+  - SessionStart: only the top-level key names, to confirm that the
+    session loaded this project's hooks.
 
 The hook always exits 0 and never writes to stdout, whatever happens.
 
@@ -80,12 +85,13 @@ def _shape(value, depth: int = 0, key: str = ""):
     return type(value).__name__
 
 
-def _hook() -> None:
+def _hook(group: str = "") -> None:
     import json
     import time
     raw = sys.stdin.buffer.read()
     rec = {"ts": round(time.time(), 3),
-           "phase": os.environ.get("SHION_PROBE_PHASE", "")[:32]}
+           "phase": os.environ.get("SHION_PROBE_PHASE", "")[:32],
+           "group": group[:32]}
     try:
         data = json.loads(raw.decode("utf-8"))
     except Exception:
@@ -97,7 +103,13 @@ def _hook() -> None:
             name = data.get("hook_event_name")
             # Event names are fixed identifiers from Claude Code, not content.
             rec["event"] = name if isinstance(name, str) else "?"
-            rec["shape"] = _shape(data)
+            tool = data.get("tool_name")
+            if isinstance(tool, str):
+                rec["tool_name"] = tool[:128]
+            if rec["event"] == "SessionStart":
+                rec["keys"] = [str(k) for k in data]
+            else:
+                rec["shape"] = _shape(data)
         else:
             rec["event"] = "?"
             rec["shape"] = _shape(data)
@@ -106,7 +118,7 @@ def _hook() -> None:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
-def hook_main() -> None:
+def hook_main(argv: list[str]) -> None:
     # Never print, never block: swallow everything and exit 0.
     try:
         sys.stdout = open(os.devnull, "w")
@@ -114,7 +126,10 @@ def hook_main() -> None:
     except Exception:
         pass
     try:
-        _hook()
+        group = ""
+        if "--group" in argv and argv.index("--group") + 1 < len(argv):
+            group = argv[argv.index("--group") + 1]
+        _hook(group)
     except BaseException:
         pass
     os._exit(0)
@@ -122,26 +137,32 @@ def hook_main() -> None:
 
 # ------------------------------------------------------------- setup / run
 
-HOOK_EVENTS = ("TaskCreated", "TaskCompleted", "SubagentStart", "SubagentStop")
-# The plan's PostToolUse matcher, plus a second one for read-only tools so we
-# can see whether tool events fired inside a subagent carry agent_id (Q5).
-POST_MATCHERS = ("TaskCreate|TaskUpdate|TodoWrite", "Read|Glob|Grep")
+HOOK_EVENTS = ("SessionStart", "TaskCreated", "TaskCompleted",
+               "SubagentStart", "SubagentStop")
+# (group label, matcher). The plan's matcher; read-only tools so we can see
+# whether tool events inside a subagent carry agent_id (Q5); and every tool,
+# to see what the desktop Code tab's task list really calls. A tool matched
+# by two groups is recorded twice, once per group.
+POST_MATCHERS = (("post-task", "TaskCreate|TaskUpdate|TodoWrite"),
+                 ("post-read", "Read|Glob|Grep"),
+                 ("post-all", ".*"))
 
 
-def _hook_command() -> dict:
+def _hook_command(group: str) -> dict:
     # exec form (command + args), same as tools/hooks_config.py: no shell, so
-    # the quoting rules of PowerShell / bash do not matter.
+    # the quoting rules of PowerShell / bash do not matter. The --group arg
+    # also keeps the commands distinct so Claude Code runs each of them.
     return {"type": "command", "command": sys.executable,
-            "args": [os.path.abspath(__file__), "--hook"], "timeout": 5}
+            "args": [os.path.abspath(__file__), "--hook", "--group", group],
+            "timeout": 5}
 
 
 def setup() -> None:
     import json
     os.makedirs(os.path.join(PROJ, ".claude"), exist_ok=True)
-    cmd = _hook_command()
-    hooks: dict = {ev: [{"hooks": [dict(cmd)]}] for ev in HOOK_EVENTS}
-    hooks["PostToolUse"] = [{"matcher": m, "hooks": [dict(cmd)]}
-                            for m in POST_MATCHERS]
+    hooks: dict = {ev: [{"hooks": [_hook_command(ev)]}] for ev in HOOK_EVENTS}
+    hooks["PostToolUse"] = [{"matcher": m, "hooks": [_hook_command(g)]}
+                            for g, m in POST_MATCHERS]
     settings = {"hooks": hooks}
     path = os.path.join(PROJ, ".claude", "settings.json")
     with open(path, "w", encoding="utf-8") as fh:
@@ -262,9 +283,14 @@ def report() -> None:
     with open(EVENTS, encoding="utf-8") as fh:
         recs = [json.loads(x) for x in fh if x.strip()]
     for n, r in enumerate(recs, 1):
-        lines.append(f"## {n}. [{r.get('phase')}] {r.get('event')}")
+        tool = f" {r['tool_name']}" if "tool_name" in r else ""
+        lines.append(f"## {n}. [{r.get('phase')}|{r.get('group', '')}] "
+                     f"{r.get('event')}{tool}")
         lines.append("")
-        lines += [f"- {x}" for x in _flat(r.get("shape", {}))]
+        if "keys" in r:
+            lines.append(f"- keys: {', '.join(r['keys'])}")
+        if "shape" in r:
+            lines += [f"- {x}" for x in _flat(r["shape"])]
         lines.append("")
     out = os.path.join(BASE, "report.md")
     with open(out, "w", encoding="utf-8") as fh:
@@ -274,7 +300,7 @@ def report() -> None:
 
 def main(argv: list[str]) -> int:
     if "--hook" in argv:
-        hook_main()  # never returns
+        hook_main(argv)  # never returns
     if "--setup" in argv:
         setup()
         return 0
