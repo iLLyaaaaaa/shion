@@ -4,6 +4,37 @@
 
 ## 当前状态总览
 
+### 2026-11-30 诗音 3.4.0-S4 · 收尾：审查修复、全量测试、本地打包（分支 `feature/v34`，未推送、未发布，待真机验收）
+
+- S3 用户审过（ℹ️ 分级、每次启动跑一次且不加存档字段都同意）。先改一处（`6e70639`）：Claude Code 没连好时，“最近事件”行改说要先连接。
+- 打包前发现 `feature/v34` 缺 `master` 上 4 个提交，其中 `1b74469` 修的是替换器 cmd 可能跳过确认。已把 `master` 合进来（`dd292c8`），只有 `progress.md` 冲突，两边记录都保留。
+- `reviewer` 审查 `master...HEAD`：没有必须修；四个重点（新 hook 永不阻断、标题隐私、stale 重连、体检不自动写配置）主结论通过（打包版 `--hook` 入口、隐私、面板只读主要靠读代码）。建议修 5 条、小问题 5 条。
+- **复现审查结果时另外发现一个必须修的问题（S3 引入）**：体检面板在显示状态下重画（重新检查、开关按钮、切语言）后从 260 像素塌到 76，各行叠在一起；真实 Windows 绘制后端也能复现。原因：新控件还没 show，算高度时被漏掉。S3 只看了首次打开的截图、测试没查几何，审查也没发现。
+- 用户决定塌版和审查第 1～5 条都修（`0631dcb`）：
+  - 塌版：重画时新控件先 `show()` 再定高。回归测试查行高、不重叠、面板高度；去掉修复后三语都失败。
+  - 1：CLI 任务全删掉后丢掉清单，不留 `0/0`。
+  - 2：`ConnectionStatus.reason == "conflict"`（statusLine 或安装记录被改过）时不给一键重连，面板只说明办法（先断开并移除配置再连接）+「知道了」；菜单不出「重新连接」，体检行无按钮。测试确认照办法做可行、用户状态栏保留。新截图场景 `--panel connection-conflict`，三语看过。
+  - 3：体检面板重画后 0.6 秒内行内按钮无效；从体检打开的连接面板同样 0.6 秒内「连接」无效。没做真机双击实测。
+  - 4：移除连接成功后撤掉排队中 / 开着的连接提示；首次引导还没选的记为 later。
+  - 5：开着的体检面板跟随重连、移除、开机自启刷新；两个面板不同时显示。
+  - 相关 15 个测试文件：`1 failed, 644 passed in 396.38s (0:06:36)`；失败的 `test_permission_routes_reject_web_origin` 是 `WinError 10053`（本地连接被中止），单独重跑通过。
+- 版本号 3.4.0（`f40db07`）。
+- 全量 pytest（`PYTHONUTF8=1`，`-X faulthandler`，worktree 临时 `.venv` junction，跑完自动解除，代码 `f40db07`，日志 `build/v34-s4/pytest-full.log`）汇总原文：
+
+  ```
+  FAILED tests/test_scheduler_review.py::test_disabled_matches_a55825f_menu_status_and_counts[zh]
+  FAILED tests/test_scheduler_review.py::test_disabled_matches_a55825f_menu_status_and_counts[en]
+  FAILED tests/test_scheduler_review.py::test_disabled_matches_a55825f_menu_status_and_counts[ja]
+  3 failed, 3423 passed, 18 skipped, 2 warnings in 5569.52s (1:32:49)
+  ```
+
+  3 条是旧菜单快照没排除 S3 新增的「连接体检」项（S3 没跑这个文件）。只改测试（`e1d19c8`）：排除新项后菜单哈希与旧快照一致，该文件 `29 passed in 26.57s`（`build/v34-s4/scheduler-review.log`）。改后没有再跑一次全量。这次没有出现 access violation；3.3.1 记过的 `test_statusline_timeout_ends_the_whole_process_tree` 这次没失败。之前两轮全量分别在开跑不久和 21% 处主动停掉（先是为了合并 master，后是为了先修问题），结果不用。
+- 打包（主目录 `.venv` 的 Python，不带 `PYTHONUTF8`，代码 `e1d19c8`）：158 项自检通过（含首次实跑的任务事件只观察、老配置升级重连检查）；`dist/Shion` 410 个文件、168,924,864 字节，exe 版本资源 3.4.0；`dist/Shion-3.4.0-win64.zip` 75,148,798 字节 / 412 项，SHA-256 `04d73def750049bfc7fa4c96158e873b02e58b82e4328bbb8cb1bc27e612b730`。打包版 exe 画体检面板正常。
+- 替换器：`build/3.4.0/source-manifest.json`（410 个哈希）和 `build/3.4.0/start_replacer.cmd`。**worktree 没有 `.venv`，生成的 cmd 手工改成用主目录 `.venv` 的 Python**（只改 `build/` 里这一份，保持纯 ASCII + CRLF；模板没动）。临时目录里用这次的包演练过替换（假旧包、假存档、不查进程）：`complete`，410 个文件。回滚靠 `tests/test_replacer.py`，没另外演练。**没有对真实安装目录执行**（现装 3.3.1）。**移除本 worktree 前要先完成替换。**
+- 发布说明草稿 `build/release-notes-3.4.0.md`（英中日，照 3.3.1 格式，含 SHA-256）。在被忽略的 `build/` 里，移除 worktree 前要复制出来。
+- 审查第 6～10 条没修，后续候选：6 体检提示被别的气泡盖住后点诗音仍可能打开体检；7 检查点结束轮次 / 超时时清单变化丢失；8 `update_plan` 同时带 `items` 和推进指令时推进被忽略（符合计划）；9 `tool_input` 含孤立代理字符时那次 `tool_done` 整个跳过（原有代码）；10 仅源码安装：`.venv` 在而 hook 脚本缺失时退出码 2，会阻断任务事件。另：`build.py` 之外的替换器对“仓库没有 .venv”没有支持。
+- 下一步：用户按下面“未完成的人工验收清单”的 3.4.0 一节做真机验收。通过前不推送、不打标签、不发布。
+
 ### 2026-11-30 诗音 3.4.0-S3 · 连接体检（分支 `feature/v34`，未推送，待用户审）
 
 - 依据 `docs/v34-plan.md` S3。用户说计划已够细，直接实现，没出计划模式方案。
@@ -20,7 +51,7 @@
 - 相关文件（`test_health`、`test_connection_ui`、`test_reconnect_ui`、`test_lines`、`test_controller`、`test_menu_layout`、`test_connection_config`、`test_startup`、`test_chatgpt_ui`）一起跑（`PYTHONUTF8=1`，主目录 `.venv` 的 Python，日志 `build/v34-s3/related.log`）：`2 failed, 289 passed in 111.41s`。2 条失败（`test_connection_ui::test_menu_startup_toggle_repair_and_error`、`::test_source_startup_command_runs_from_unrelated_workdir`）是 worktree 没有 `.venv` 的已知项；临时建 `.venv` junction 只重跑这 2 条：`2 passed in 8.59s`（`build/v34-s3/rerun-with-venv.log`），junction 随后已解除（只删链接，目标还在）。没跑全仓。
 - 踩坑：又一次在 Bash 里留了没有输入源的 `cat > 文件`，整条命令挂住（2026-11-27 记过同一个坑），停掉后改用 Write 写补丁脚本；误建在临时目录上层的空文件已删。
 - 未完成人工验收（S4 统一，`docs/v34-plan.md` S4 第 7 条）：真机打开体检，各项显示正确；故意断开连接后显示 ❌，点按钮能修好；改坏开机自启路径后显示 ⚠️，点修复。
-- 下一步：用户审 S3；通过后进 S4 收尾。
+- 下一步：用户审 S3（已审过，通过）。
 
 ### 2026-11-30 诗音 3.4.0-S2 · 任务进度芯片（方案 A）（分支 `feature/v34`，未推送，待用户审）
 
@@ -66,6 +97,7 @@
 - 用户决定：**CLI 的 Task 工具和桌面端 `update_plan` 两边都支持**。`docs/v34-plan.md` 已按事实调整 S1、S2（标"S0 调整"）：现有 PostToolUse 已是 matcher `*`，不加新 matcher，在里面额外解析 TaskUpdate / `update_plan` / `wrap_up`，原有输出不变；清单分 `task` / `plan` 两种来源；孤立的 SubagentStop 忽略。
 - 踩坑：桌面端会话的工作目录以 App 记录的为准，在仓库里的子目录做探针容易开错地方；测 hook 用仓库外的独立目录。
 - 下一步：用户过目调整后的 S1/S2 设计，同意后进 S1（先在计划模式出方案）。
+
 ### 2026-11-30 诗音 3.3.1 · 已发布
 
 - 用户确认后发布。`origin/master` 从 `b447bf6` 快进到 `2f410d1`（7 个提交），附注标签 `v3.3.1` 指向 `2f410d1`。只推了 `master` 和 `v3.3.1`。
@@ -883,6 +915,19 @@
 以下是当前交接清单；历史原文中的 125 条未勾选明细全部留在月度归档（包括后续版本已取代的旧方案/旧计划，不自动改勾）。需要执行某项时用 `rg -n '关键词|\[ \]' docs/progress-archive/2026-10.md` 定位对应小节，并以最新实现为准。
 
 V2 进入日常试用阶段，人工验收以日常使用中的反馈为主；平时碰不到的项目（立即中断后工具进程是否结束、Codex 配置断开再重连、干净环境解压运行）原定发布前专测，v2.0.0 发布时未做，改为发布后日常使用中验证。
+
+- [ ] 3.4.0 真机验收（双击 `build/3.4.0/start_replacer.cmd` 替换 Shion-dev；先从托盘退出诗音，用了聊天联动还要退出 Claude 桌面端）
+  1. 替换器停下来等回车，最后显示“替换与校验已完成。”；启动后“关于”是 3.4.0，存档和设置还在。
+  2. 启动后出现“重新连接”提示（老配置缺新事件；如果你改过 statusLine，则是只有“知道了”的说明），点一下后体检里 Claude Code 变 ✅。聊天联动不用重连。
+  3. 让 Claude 建多项任务清单：芯片显示当前任务标题和 n/m，做完一项数字变化，悬停看到完整清单。**终端 `claude` 和桌面端 Code 标签各测一次**；桌面端留意清单有没有突然不显示。
+  4. 开一个子代理：悬停出现“子代理 ×1”，结束后消失。
+  5. 打开隐私模式：芯片只剩数字，悬停没有任务标题；关掉后旧标题不回来。
+  6. 不建清单的普通对话：芯片和 3.3 一样。
+  7. 关掉诗音再用 CC：任务正常创建和完成，没有卡顿或拦截。
+  8. 体检面板：右键 → AI 连接 → 连接体检，各项和实际情况一致；点几次“重新检查”、切一次语言，面板不塌、不叠字。
+  9. 移除连接 → 体检显示 ❌，点“连接”走完能修好（连接面板刚弹出时等一下再点）。
+  10. 开机自启按钮：打开、关掉各一次，状态正确；快速双击不会开了又关。
+  11. 日常用一阵，`shion.log` 里没有任务标题。
 
 - [x] 3.3.1 真机验收（`build/3.3.1/start_replacer.cmd`）——2026-11-30 用户回复“验收通过”（整体确认，未逐条回报）
   - [x] 开着诗音和 Claude 桌面端（聊天联动已连接），在资源管理器里双击：中文提示完整、没有报错，并停下来等回车；按回车后看到“诗音本体”和“聊天联动”两行
