@@ -4,6 +4,22 @@
 
 ## 当前状态总览
 
+### 2026-11-30 诗音 3.3.1 · 本地打包（未推送、未发布，待真机验收）
+
+- 版本号改为 3.3.1（`shion/__init__.py`、两个测试里的版本断言、三份 README 的下载文件名），提交 `4efe678`。没有改其他代码。
+- 全量 pytest（`PYTHONUTF8=1`，加 `-X faulthandler`，日志 `build/3.3.1/pytest-full.log`）汇总原文：
+
+  ```
+  FAILED tests/test_stamina.py::test_statusline_timeout_ends_the_whole_process_tree
+  1 failed, 3257 passed, 12 skipped, 3 warnings in 3833.20s (1:03:53)
+  ```
+
+  这次全仓没有出现 access violation。
+- 唯一失败项：测试用 `text=True` 读 `tasklist` 输出，中文系统给 GBK，UTF-8 模式下读取线程抛 `UnicodeDecodeError`，`stdout` 变成 None 后 `TypeError`。单独跑：`PYTHONUTF8=1` 失败，不开则通过（`build/3.3.1/stamina-{utf8,default}.log`）。是测试写法问题，本次按要求没改；后续候选：给这个 `subprocess.run` 指定编码或 `errors="replace"`。
+- 打包（不带 `PYTHONUTF8`）：142 项自检通过；`dist/Shion` 410 个文件、168,893,062 字节，exe 版本资源 3.3.1；`dist/Shion-3.3.1-win64.zip` 75,127,955 字节 / 412 项，SHA-256 `401b30470c5f368e194fdd3e45128016f209c32993c45bc483ea37a5cb7afbb5`。
+- 替换器：`--write-manifest` 记了 410 个文件的哈希，`make_cmd.py` 生成 `build/3.3.1/start_replacer.cmd`。新版替换器还没做过真实替换（只有单元测试），这次真机验收是第一次。
+- 下一步：用户按“未完成的人工验收清单”里的 3.3.1 一节验收。通过前不推送、不发布。
+
 ### 2026-11-30 诗音 3.3.1-B · 替换器收进仓库并显示占用进程（未发布）
 
 - 依据 `docs/v331-plan.md` 第 B 部分。替换器收进 `tools/replacer/`：`replace_when_idle.py`（以 3.2.0 那份为底参数化：`--version/--source/--target/--evidence`，可选 `--manifest/--data/--wait`，新增 `--write-manifest` 生成源目录哈希清单）、`make_cmd.py`（把模板渲染成 `build/<版本>/start_replacer.cmd`，只替换占位，拒绝 cmd 会解释的字符，统一 CRLF）、`start_replacer.cmd.template`。备份、回滚、哈希校验、锁文件逻辑不变；不强制结束进程，末尾保留 `pause`；仓库里没有个人路径。
@@ -770,6 +786,15 @@
 以下是当前交接清单；历史原文中的 125 条未勾选明细全部留在月度归档（包括后续版本已取代的旧方案/旧计划，不自动改勾）。需要执行某项时用 `rg -n '关键词|\[ \]' docs/progress-archive/2026-10.md` 定位对应小节，并以最新实现为准。
 
 V2 进入日常试用阶段，人工验收以日常使用中的反馈为主；平时碰不到的项目（立即中断后工具进程是否结束、Codex 配置断开再重连、干净环境解压运行）原定发布前专测，v2.0.0 发布时未做，改为发布后日常使用中验证。
+
+- [ ] 3.3.1 真机验收（`build/3.3.1/start_replacer.cmd`）
+  - [ ] 开着诗音和 Claude 桌面端（聊天联动已连接），在资源管理器里双击，按任意键：看到“诗音本体”和“聊天联动”两行
+  - [ ] 停 30 秒以上：出现“已等待 …”进度行，列表没变化时不重复刷
+  - [ ] 右键托盘退出诗音：本体那行消失，“聊天联动”仍在
+  - [ ] 从托盘完全退出 Claude 桌面端（10 分钟内）：出现“诗音已全部退出，开始替换。”，最后“替换与校验已完成。”
+  - [ ] 启动 `Shion-dev`：“关于”是 3.3.1，存档和设置还在，Claude Code 与聊天联动不用重新连接
+  - [ ] 工作中把诗音移到屏幕左右两半能换边；两侧眨眼、捏脸、换表情正常
+  - [ ] 用一阵后 `shion.log` 里没有 `shion.v3.prewarm` 的 WARNING
 
 - [x] 3.3.0 工作小动作真机验收（阶段 1 + 2）——2026-11-28 用户回复“验收通过”（整体确认，未逐条回报）。清单如下：
   1. “关于”里是 3.3.0；右键 → 设置里“工作时的小动作”默认勾选，切三种语言文案正常。
