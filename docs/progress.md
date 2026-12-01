@@ -4,6 +4,21 @@
 
 ## 当前状态总览
 
+### 2026-12-01 3.5 S1：素材和 GIF 原型（只动 tools/ 和 assets/，未推送，等用户看 GIF）
+
+- 分支 `feature/v35`。没改 `shion/`、`hooks/`、`v3proto/`、`tests/`。
+- **改了计划**：`arms_hold_up` 不进 `rig.json` 的 `parts`，写在 `hold.typing_up`（`file` / `replaces: arms_hold` / 来源 / 缩放）。现有 `Rig` 会一启动读入并在 `active()` 里画出所有非 `arms_hold` 的 part，放进 `parts` 会让诗音一直叠着抬手的手、`test_v3_hold` 也会挂。S2 在渲染器里懒加载 `rig.data["hold"]["typing_up"]`；左右两侧读同一个 `rig.json`。
+- `tools/v3_typing.py build`：Gemini 抬手图 ×1.2169 对到原图坐标系，只在手部框里取差异遮罩（阈值 + 开运算 + 羽化），按遮罩外环校色（偏差很小，均值差 1.8）；合成图用存档的 `hold.affine` 变到 rig 画布，走 `v3_hold.hold_block`，按 `arms_hold` 固定框（288,686，543×291）裁出。只在遮罩变到 rig 坐标再膨胀 12 像素的区域 R 里用新结果，R 外直接是现有 `arms_hold.png` 的像素。
+- 复用而不复制：`v3_replace_expressions.align_head` 末尾的重采样提成 `warp_affine`；`v3_hold.build` 中间一段提成 `hold_block`；`work_motion_preview.Preview` 加了 `viewport` / `foot` 参数和 `renderer_for` / `decorate` 两个钩子（默认行为不变）。重跑 `v3_hold build` 后 `arms_hold.png`、`rig.json` 逐字节不变。
+- `tools/v3_props.py build`：2×2 绿底道具表切出书 / 放大镜 / 终端 / 望远镜（阅读顺序，看过一张缩小对照图确认），只把和格子边缘相连的绿色当背景（终端上的绿色圆点保留），边缘带去溢色、收缩 1 像素，预乘后缩到长边 192，存 `assets/sprites/v3/props/`（四张合计约 150 KB）。
+- `tools/v35_params.py`：打字和气泡的全部参数（S2 原样搬进 `work_motion.py` / `work_overlay.py` 后删掉此文件）。`tools/v35_preview.py`：调度原型 `PropTyping`（立即出现 / 最短停留 1.2 / 续接 1.5 / 直接换道具 / 开始打字收起残留 / 打字至少 1.2～2.0 秒、按键预排）、两侧气泡几何、GIF 和自检。
+- 气泡位置（260 基准、头顶中心为原点）：没有花饰的一侧圆心 (98,32)；花饰一侧默认抬到花饰上方 (60,−8)，**人物被推到屏幕最上沿时放不下**，换到花饰外侧低位 (126,34)。S2 照这条规则实现。
+- 自检（`build/v35-s1/checks.log`）：R 外与 `arms_hold` 不同的像素 0、R 边界最大通道差 1；道具半透明像素中偏绿 0～4 个；5 张 GIF 压花饰帧 0、出画布 0；头姿全范围扫描最小间距：远侧 71、花饰上方 13、花饰外侧低位 4.4（要求 ≥ 2）；四种大小在屏幕最上沿都放得下（花饰一侧用低位）。
+- 测试：`test_v3_hold` / `test_v3_slice` / `test_work_motion_render` / `test_v3_proto` / `test_v3_mirror` / `test_v3_state_pose`：`116 passed in 75.23s`（`build/v35-s1/pytest.log`）。没跑全量，没加测试。
+- GIF：`build/v35-s1/typing.gif`、`props-left.gif`、`props-right.gif`、`long-tool.gif`、`mixed.gif`；另有 `arms-compare.png`、`arms-flicker.gif`、`props-preview.png`（白 / 深 / 发色底）。
+- 踩坑：调度原型最初只在采样时收起气泡，预热工具的残留气泡会被拖到下一个事件——收起逻辑要在事件和采样两处都先跑（S2 同样注意）。预热结束太早时片段开头会先歪头，GIF 里预热改到 −2 秒结束。`pytest --basetemp` 的父目录 `build/pytest-tmp` 不存在时所有用例 setup 报错，先建目录。
+- 下一步：用户看 GIF，按反馈改参数或素材；满意后进 S2（运行接入）。连续跑命令时气泡反复弹的问题也看 GIF 再定。
+
 ### 2026-12-01 3.5 S0：工具时长探针（只加探针和报告，未推送）
 
 - 分支 `feature/v35`（主目录，不用 worktree）；`docs/v35-plan.md` 保持不跟踪。只加了 `tools/probe_tool_timing.py` 和报告 [tool-timing-probe.md](experiments/tool-timing-probe.md)，没改 `shion/`、`hooks/`；没有加测试、没跑全量（用临时目录里的合成记录自测过配对、排除、交叠、隐私）。原始汇总在 `build/probe-tool-timing/`。

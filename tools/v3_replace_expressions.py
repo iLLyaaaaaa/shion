@@ -39,11 +39,16 @@ def align_head(reference, source, mask, rows=(35, 425)):
         p = least_squares(residual, p, diff_step=0.0002, loss='soft_l1', f_scale=20,
                           bounds=([.8,-.12,-120,-.12,.8,-120],[1.2,.12,120,.12,1.2,120]),
                           max_nfev=100).x
+    return warp_affine(source, p, mask.shape), p
+
+
+def warp_affine(source, p, shape, cval=255):
+    """Resample ``source`` (H×W×C) onto a ``shape`` canvas with align_head parameters ``p``."""
+    yy, xx = np.indices(shape)
     sy = p[3]*(xx-540)+p[4]*yy+p[5]
     sx = p[0]*xx+p[1]*(yy-250)+p[2]
-    aligned = np.stack([nd.map_coordinates(source[..., c], [sy, sx], order=1, mode='constant', cval=255)
-                        for c in range(3)], -1).astype(np.uint8)
-    return aligned, p
+    return np.stack([nd.map_coordinates(source[..., c], [sy, sx], order=1, mode='constant', cval=cval)
+                     for c in range(source.shape[2])], -1).astype(source.dtype)
 
 
 def manual_inputs(folder):

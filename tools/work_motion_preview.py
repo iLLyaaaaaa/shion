@@ -193,9 +193,11 @@ def draw_caption(frame: Image.Image, font, index: int, event: str, motion: Motio
 
 
 class Preview:
-    def __init__(self, side: str, seed: int, *, still_tail: bool = False, caption: bool = False):
+    def __init__(self, side: str, seed: int, *, still_tail: bool = False, caption: bool = False,
+                 viewport: tuple[int, int] = VIEWPORT, foot: tuple[int, int] = FOOT):
         from shion.v3_window import load_rig
 
+        self.viewport, self.foot = viewport, foot
         self.rig = load_rig(side)
         _, top, _, bottom = self.rig.v3_visible
         scale = texture_scale(FIGURE_HEIGHT, SCALE, bottom - top)
@@ -224,19 +226,19 @@ class Preview:
         eye_drop = int(motion.eye_drop + 0.5)
         settings = replace(self.settings, expression=face_alias(self.rig, motion.face, eye_drop))
         # Use the head-touch surface path from entry to recovery, including blink frames.
-        picture = self.renderer.render(settings, pose)
+        self.pose = pose
+        picture = self.renderer_for(index).render(settings, pose)
         image = pil_image(picture)
         x0, y0, x1, y1 = image.getchannel("A").getbbox()
         foot_x, foot_y = (round(v * self.renderer.scale) for v in self.rig.v3_foot)
-        x, y = FOOT[0] + x0 - foot_x, FOOT[1] + y0 - foot_y
-        if x < 0 or y < 0 or x + x1 - x0 > VIEWPORT[0] or y + y1 - y0 > VIEWPORT[1]:
+        x, y = self.foot[0] + x0 - foot_x, self.foot[1] + y0 - foot_y
+        if x < 0 or y < 0 or x + x1 - x0 > self.viewport[0] or y + y1 - y0 > self.viewport[1]:
             raise ValueError("人物超出预览区域")
-        if self.font and y + y1 - y0 + (HERO_SIZE[1] * SCALE - VIEWPORT[1]) // 2 >= FOOTER_Y:
+        if self.font and y + y1 - y0 + (HERO_SIZE[1] * SCALE - self.viewport[1]) // 2 >= FOOTER_Y:
             raise ValueError("人物进入字幕区域")
-        view = Image.new("RGBA", VIEWPORT)
+        view = Image.new("RGBA", self.viewport)
         view.alpha_composite(image.crop((x0, y0, x1, y1)), (x, y))
-        if motion.dots:
-            draw_thinking(view, motion.dots)
+        self.decorate(view, index, motion)
         frame = card(view, HERO_SIZE, crop=False)
         if self.font:
             draw_caption(frame, self.font, index, event, motion)
@@ -244,6 +246,15 @@ class Preview:
         if self.still_tail and index / FPS >= FOCUS_REST_AT:
             self.rest_frame = frame
         return frame
+
+    def renderer_for(self, index: int):
+        """这一帧用哪个渲染器（3.5 预览按打字节奏换抬手帧）。"""
+        return self.renderer
+
+    def decorate(self, view: Image.Image, index: int, motion: Motion) -> None:
+        """人物画好之后、进卡片之前叠加的东西。"""
+        if motion.dots:
+            draw_thinking(view, motion.dots)
 
 
 def indexed_frames(frames: list[Image.Image], palette: Image.Image, tolerance: int) -> list[Image.Image]:

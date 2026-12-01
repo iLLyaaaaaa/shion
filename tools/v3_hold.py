@@ -111,13 +111,10 @@ def block_mask(aligned, noarms):
     return keep, delta
 
 
-def build(rig, out=OUT):
-    path = rig.path
-    with Image.open(SOURCE) as im:
-        source = np.asarray(im.convert("RGB"))
-    aligned, params, reference = align(rig, source)
+def hold_block(rig, aligned):
+    """对位后的 RGB → (整张画布的 RGBA 整块, 差异遮罩)。v3_typing 的抬手版也走这里。"""
     noarms, noarms_rgba = without_arms(rig)
-    mask, delta = block_mask(aligned, noarms)
+    mask, _delta = block_mask(aligned, noarms)
     person = remove_white_bg(aligned)[..., 3]
     # 与背景相邻的一圈用去白底的半透明，其余整块不透明
     background = noarms_rgba[..., 3] < 8
@@ -132,6 +129,15 @@ def build(rig, out=OUT):
     alpha[~np.isin(labels, np.flatnonzero(sizes >= 3000))] = 0
     rgba = np.dstack([aligned, alpha])
     rgba[alpha == 0] = 0
+    return rgba, mask
+
+
+def build(rig, out=OUT):
+    path = rig.path
+    with Image.open(SOURCE) as im:
+        source = np.asarray(im.convert("RGB"))
+    aligned, params, reference = align(rig, source)
+    rgba, mask = hold_block(rig, aligned)
     box = Image.fromarray(rgba).getbbox()
     (path.parent / "slices").mkdir(exist_ok=True)
     Image.fromarray(rgba).crop(box).save(path.parent / "slices" / "arms_hold.png")
