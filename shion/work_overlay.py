@@ -20,13 +20,15 @@ BASE_FIGURE = 260
 BUBBLE_R = 26                       # 大气泡半径
 PROP_SIZE = 32                      # 道具长边
 BUBBLE_FAR = (98, 32)               # 没有花饰的一侧（side == "left"，气泡在头左）
-BUBBLE_FLOWER = (60, -8)            # 花饰一侧（side == "right"，气泡在头右），抬到花饰上方
+BUBBLE_FLOWER = (60, -10)           # 花饰一侧（side == "right"，气泡在头右），抬到花饰上方
 BUBBLE_FLOWER_LOW = (126, 34)       # 花饰一侧、屏幕顶部放不下时：放到花饰外侧
-TAIL_FROM = {BUBBLE_FAR: (66, 52), BUBBLE_FLOWER: (30, 6), BUBBLE_FLOWER_LOW: (94, 64)}  # 小泡泡指向的头侧点
-TAIL = ((5.0, 6.0), (3.5, 15.0))    # 两个小泡泡：(半径, 与大气泡边缘的间距)，沿圆心 → 头侧点排开
-BUBBLE_FILL, BUBBLE_LINE, BUBBLE_LINE_WIDTH = "#FFFFFF", "#DCC8BB", 1.0
+# 小泡泡指向的点（只用来定尾巴方向）。三个圆在各种头姿下都不碰人物轮廓（tests/test_work_overlay.py）
+TAIL_FROM = {BUBBLE_FAR: (85.64, 70.04), BUBBLE_FLOWER: (20.1, -7.21), BUBBLE_FLOWER_LOW: (87.55, 45.03)}
+# 两个小泡泡：(半径, 与大气泡边缘的间距)，沿圆心 → 指向点排开；彼此和大气泡之间都留缝，粗描边不粘连
+TAIL = ((4.6, 4.5), (3.0, 17.5))
+BUBBLE_FILL, BUBBLE_LINE, BUBBLE_LINE_WIDTH = "#FFFFFF", "#A96F6E", 3.0   # 玫瑰棕
 DOT_COLOR, DOT_R, DOT_STEP = "#88596B", 3.4, 18.7   # 三点横排在气泡圆心，分量和道具差不多
-PAD = 2.0                           # 小窗在气泡外框外多留的边（描边、抗锯齿）
+PAD = BUBBLE_LINE_WIDTH / 2 + 1.5   # 小窗在气泡外框外多留的边（描边、抗锯齿）
 
 PROPS_DIR = DEFAULT_RIG.parent / "props"
 
