@@ -35,7 +35,7 @@ SHORT_GAP = (8.0, 15.0)            # 短动作结束到下一次短动作开始�
 
 # 打字与道具气泡（3.5）
 PROP_MIN_SHOW = 1.2                 # 气泡出现后至少停留（已定 ①）
-PROP_LINGER = 1.5                   # 最后一个道具类工具结束后的续接（已定 ①）
+PROP_LINGER = 4.0                   # 最后一个道具类工具结束后的续接（真机连续读文件间隔约 3 秒，1.5 秒会反复重弹）
 TYPING_MIN = (1.2, 2.0)             # 每次改文件类工具开始后至少打这么久，随机（已定 ②）
 KEY_PERIOD = (0.25, 0.33)           # 一次按键（抬起 + 按下）的周期，约 3～4 次/秒，每次单独抖动（S1 反馈两次：6～8、4～5.5 次/秒都太快）
 KEY_UP_SHARE = (0.35, 0.55)         # 一个周期里手指抬起所占比例，每次单独抖动
@@ -46,7 +46,6 @@ PROP_POP = 0.15                     # 弹出：整体从 PROP_POP_FROM 缩放到
 PROP_POP_FROM = 0.6
 PROP_FADE = 0.15                    # 收起：淡出
 PROP_HOP, PROP_HOP_HEIGHT = 0.18, 3.0     # 换道具时道具小跳一下（高度为 260 基准单位）
-PROP_FLOAT_PERIOD, PROP_FLOAT_AMP = 2.4, 2.0  # 超过 THINK_AFTER 的工具里道具上下浮动
 
 TYPING_KINDS = ("edit", "write")    # hook 的工具类别（hooks/shion_hook.TOOL_KIND 的值）
 PROP_OF_KIND = {"read": "book", "search": "magnifier", "bash": "terminal", "web": "telescope"}
@@ -276,7 +275,7 @@ class WorkMotion:
                 self._key_end += self._key_rng.uniform(*KEY_PAUSE)
         return any(start <= now < down for start, down, _ in self._keys)
 
-    def _bubble_fields(self, now: float, floating: bool) -> dict:
+    def _bubble_fields(self, now: float) -> dict:
         bubble = self._bubble
         age = now - bubble.shown
         scale = 1.0
@@ -287,8 +286,6 @@ class WorkMotion:
         hop = 0.0
         if 0 <= now - bubble.swapped < PROP_HOP:
             hop = PROP_HOP_HEIGHT * math.sin(math.pi * (now - bubble.swapped) / PROP_HOP)
-        if floating:
-            hop += PROP_FLOAT_AMP * math.sin(2 * math.pi * age / PROP_FLOAT_PERIOD)
         return dict(prop=bubble.prop, prop_age=age, prop_scale=scale, prop_alpha=alpha, prop_hop=hop)
 
     def _cancel_short(self, now: float) -> None:
@@ -531,7 +528,7 @@ class WorkMotion:
         if self._bubble is not None:
             dots = 0  # 有道具时不叠三点（已定 ③）
             if name not in _NO_PROP:
-                prop = self._bubble_fields(now, thinking)
+                prop = self._bubble_fields(now)
         return Motion(focus=focus, thinking=thinking, short=name,
                       head_y=head_y, head_roll=roll, ahoge=ahoge, body_stretch=stretch,
                       eye_scale=eyes, eye_drop=eye_drop, face=face, dots=dots,

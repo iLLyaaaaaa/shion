@@ -524,9 +524,24 @@ def test_category_change_swaps_in_place_with_a_hop(motion):
 def test_bubble_pops_again_after_it_has_closed(motion):
     tool_event(motion, 0, "PreToolUse", "r1", "read")
     tool_event(motion, 0.1, "PostToolUse", "r1")
-    assert sample(motion, 3).prop is None
-    tool_event(motion, 4, "PreToolUse", "r2", "read")
-    assert sample(motion, 4).prop_age == 0
+    assert sample(motion, 0.1 + PROP_LINGER + PROP_FADE + 0.01).prop is None
+    tool_event(motion, PROP_LINGER + 2, "PreToolUse", "r2", "read")
+    assert sample(motion, PROP_LINGER + 2).prop_age == 0
+
+
+def test_reads_three_seconds_apart_keep_one_bubble(motion):
+    """真机实测节奏：每约 3.1 秒读一次、中间插别的工具，气泡全程在、不重弹。"""
+    seen = []
+    for i in range(3):
+        at = i * 3.1
+        tool_event(motion, at, "PreToolUse", f"r{i}", "read")
+        tool_event(motion, at + 0.1, "PostToolUse", f"r{i}")
+        tool_event(motion, at + 1.3, "PreToolUse", f"o{i}", "other")
+        tool_event(motion, at + 1.9, "PostToolUse", f"o{i}")
+        seen += frames(motion, at + 1.9, at + 3.05, step=0.05)
+    assert all(m.prop == "book" and m.prop_alpha == 1 and m.prop_scale == 1 for m in seen)
+    ages = [m.prop_age for m in seen]
+    assert ages == sorted(ages) and ages[-1] > 8
 
 
 def test_typing_closes_a_leftover_bubble_even_between_samples(motion):
@@ -551,12 +566,12 @@ def test_expired_bubble_is_gone_at_the_next_event_not_only_at_samples(motion):
     assert sample(motion, 10).prop_age == 0
 
 
-def test_long_prop_tool_floats_without_dots(motion):
+def test_long_prop_tool_pouts_and_stays_still_without_dots(motion):
     tool_event(motion, 0, "PreToolUse", "w", "web")
     got = frames(motion, THINK_AFTER + 0.5, THINK_AFTER + 3)
     assert all(m.thinking and m.dots == 0 and m.prop == "telescope" and m.face == Face(mouth="pout")
                for m in got)
-    assert min(m.prop_hop for m in got) < -1 and max(m.prop_hop for m in got) > 1
+    assert all(m.prop_hop == 0 for m in got)  # 不浮动（真机上幅度太小看不清，去掉了）
 
 
 def test_long_tool_without_prop_still_shows_dots(motion):

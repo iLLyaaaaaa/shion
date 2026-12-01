@@ -964,8 +964,7 @@ class V3PetWindow(PetWindow):
         figure = (rig.v3_foot[1] - rig.v3_visible[1]) * self._v3_scale
         anchor = self.head_anchor()
         top = QPoint(anchor.x(), anchor.y() - round(self._sh * 0.04))
-        screen_top = self._screen_avail(self.geometry().center()).top()
-        self._work_dots.place(top, figure / BASE_FIGURE, self._v3_side, screen_top)
+        self._work_dots.place(top, figure / BASE_FIGURE, self._v3_side)
 
     def start_chewing(self, seconds: float) -> None:
         """喂零食：点头咀嚼 seconds 秒。"""

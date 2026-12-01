@@ -382,7 +382,7 @@ WORK_TOOL_SNAPSHOTS = {
     "prop-magnifier": ("search", 0.8),
     "prop-terminal": ("bash", 0.8),
     "prop-telescope": ("web", 0.8),
-    "prop-top": ("bash", 0.8),       # 人物推到屏幕最上沿：花饰一侧的气泡换到低位
+    "prop-top": ("bash", 0.8),       # 人物推到屏幕最上沿：气泡不能高出屏幕
     "think-prop": ("web", 21.5),     # 超过 20 秒的道具类工具
 }
 

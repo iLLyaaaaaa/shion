@@ -1,4 +1,4 @@
-"""气泡小窗：方向、花饰规则、不出屏、不碰人物轮廓、道具缓存。离屏。"""
+"""气泡小窗：方向、左右镜像、不出屏、不碰人物轮廓、道具缓存。离屏。"""
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -37,25 +37,30 @@ def bubble(qapp):  # noqa: F811
 def test_bubble_sits_on_the_side_away_from_the_screen_edge():
     # side == "left"：诗音在屏幕右半边，气泡在头左
     assert O.circles("left")[0][0] < 0 < O.circles("right")[0][0]
-    assert O.circles("right", low=True)[0][0] > O.circles("right")[0][0]
-    for side, low in (("left", False), ("right", False), ("right", True)):
-        main, *tail = O.circles(side, low)
+    for side in ("left", "right"):
+        main, *tail = O.circles(side)
         distances = [math.hypot(x, y - HEAD_CENTER_Y) for x, y, _ in (main, *tail)]
         assert distances == sorted(distances, reverse=True), "小泡泡要指向头"
+
+
+def test_both_sides_look_like_mirror_images():
+    pairs = list(zip(O.circles("left"), O.circles("right")))
+    assert abs(-pairs[0][0][0] - pairs[0][1][0]) <= 6  # 大气泡几乎对称；尾巴角度略有不同
+    for (lx, ly, lr), (rx, ry, rr) in pairs:
+        assert lr == rr and abs(ly - ry) <= 2 and abs(-lx - rx) <= 12
 
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize("pushed_to_top", [False, True])
-def test_widget_stays_on_screen_and_lowers_only_at_the_top(bubble, size, side, pushed_to_top):
+def test_widget_stays_on_screen_even_at_the_top(bubble, size, side, pushed_to_top):
     scale = size / O.BASE_FIGURE
     # 本体被 clamp_position 推到可用区最上沿时，头顶在 -gap 处（见 tools/v35_preview.screen_check）
     head_y = -round(size * V2_FOOT_GAP_RATIO) if pushed_to_top else SCREEN_H // 2
     # 本体贴着左右边缘（最坏情况）
     center_x = SCREEN_W - MARGIN_X - size // 2 if side == "left" else MARGIN_X + size // 2
-    bubble.place(QPoint(center_x, head_y), scale, side, 0)
-    assert bubble.low == (side == "right" and pushed_to_top)
-    shapes = O.circles(side, bubble.low)
+    bubble.place(QPoint(center_x, head_y), scale, side)
+    shapes = O.circles(side)
     assert min(cy - r for _, cy, r in shapes) * scale + head_y >= 0
     assert min(cx - r for cx, _, r in shapes) * scale + center_x >= 0
     assert max(cx + r for cx, _, r in shapes) * scale + center_x <= SCREEN_W
@@ -92,19 +97,18 @@ def character_distance(side):
     return distance_transform_edt(~mask)
 
 
-@pytest.mark.parametrize("side, lows", [("left", (False,)), ("right", (False, True))])
-def test_bubble_never_touches_hair_or_flower_in_any_head_pose(qapp, side, lows):  # noqa: F811
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_bubble_never_touches_hair_or_flower_in_any_head_pose(qapp, side):  # noqa: F811
     distance = character_distance(side)
-    for low in lows:
-        for x, y, r in O.circles(side, low):
-            gap = distance[round(y) - GRID_Y[0], round(x) - GRID_X[0]] - r - O.BUBBLE_LINE_WIDTH / 2
-            assert gap >= VISIBLE_GAP, (side, low, (x, y, r), gap)
+    for x, y, r in O.circles(side):
+        gap = distance[round(y) - GRID_Y[0], round(x) - GRID_X[0]] - r - O.BUBBLE_LINE_WIDTH / 2
+        assert gap >= VISIBLE_GAP, (side, (x, y, r), gap)
 
 
-@pytest.mark.parametrize("side, low", [("left", False), ("right", False), ("right", True)])
-def test_the_thick_outlines_do_not_merge(side, low):
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_the_thick_outlines_do_not_merge(side):
     """大气泡和两个小泡泡之间，扣掉描边后仍看得见缝。"""
-    shapes = O.circles(side, low)
+    shapes = O.circles(side)
     for (x0, y0, r0), (x1, y1, r1) in zip(shapes, shapes[1:]):
         assert math.hypot(x1 - x0, y1 - y0) - r0 - r1 - O.BUBBLE_LINE_WIDTH >= 0.5
 
@@ -117,7 +121,7 @@ def test_dots_fit_inside_the_bubble_and_weigh_about_as_much_as_a_prop():
 
 def test_content_switches_between_prop_and_dots_and_hides(bubble):
     bubble.parentWidget().show()
-    bubble.place(QPoint(500, 500), 1.0, "left", 0)
+    bubble.place(QPoint(500, 500), 1.0, "left")
     bubble.show_motion(Motion(prop="book"))
     assert bubble.isVisible() and bubble.active
     bubble.show_motion(Motion(dots=2))
@@ -128,12 +132,12 @@ def test_content_switches_between_prop_and_dots_and_hides(bubble):
 
 def test_prop_pixmaps_are_lazy_small_and_rebuilt_when_the_size_changes(bubble):
     assert bubble._pixmaps == {}
-    bubble.place(QPoint(500, 500), 320 / O.BASE_FIGURE, "left", 0)
+    bubble.place(QPoint(500, 500), 320 / O.BASE_FIGURE, "left")
     images = [bubble.pixmap(name) for name in PROP_OF_KIND.values()]
     assert not any(image.isNull() for image in images)
     assert sum(i.width() * i.height() * 4 for i in images) < 1024 * 1024
     first = bubble.pixmap("book")
     assert bubble.pixmap("book") is first
-    bubble.place(QPoint(500, 500), 160 / O.BASE_FIGURE, "left", 0)
+    bubble.place(QPoint(500, 500), 160 / O.BASE_FIGURE, "left")
     assert bubble.pixmap("book").width() < first.width()
     assert list(bubble._pixmaps) == ["book"]

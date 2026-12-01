@@ -44,8 +44,8 @@ FLOWER_MARGIN = 2.0                          # 基准单位；260 高时约 2 �
 WARMUP = tool(-18.0, -2.0, "Bash", "warmup")
 PARAMS = {W: ("PROP_MIN_SHOW", "PROP_LINGER", "TYPING_MIN", "KEY_PERIOD", "KEY_UP_SHARE", "KEY_PAUSE_CHANCE",
               "KEY_PAUSE", "PROP_POP", "PROP_POP_FROM", "PROP_FADE", "PROP_HOP", "PROP_HOP_HEIGHT",
-              "PROP_FLOAT_PERIOD", "PROP_FLOAT_AMP", "TYPING_KINDS", "PROP_OF_KIND"),
-          O: ("BUBBLE_R", "PROP_SIZE", "BUBBLE_FAR", "BUBBLE_FLOWER", "BUBBLE_FLOWER_LOW", "TAIL_FROM", "TAIL",
+              "TYPING_KINDS", "PROP_OF_KIND"),
+          O: ("BUBBLE_R", "PROP_SIZE", "BUBBLE_FAR", "BUBBLE_FLOWER", "TAIL_FROM", "TAIL",
               "BUBBLE_FILL", "BUBBLE_LINE", "BUBBLE_LINE_WIDTH", "DOT_COLOR", "DOT_R", "DOT_STEP")}
 
 
@@ -85,35 +85,28 @@ def screen_check():
             # 气泡在远离边缘的一侧：side == "left" 时诗音在屏幕右半边，最坏贴右边缘
             body_w = 2 * 0.5 * size  # 只用来求头顶中心的 x，取保守的半宽
             center_x = ax + aw - MARGIN_X - body_w / 2 if side == "left" else ax + MARGIN_X + body_w / 2
-            choice = None
-            for low in ((False, True) if side == "right" else (False,)):
-                shapes = circles(side, low)
-                top = min(cy - r for _, cy, r in shapes) * k + head_top
-                left = min(cx - r for cx, _, r in shapes) * k + center_x
-                right = max(cx + r for cx, _, r in shapes) * k + center_x
-                fits = top >= ay and left >= ax and right <= ax + aw
-                row.setdefault("tried", []).append({"low": low, "top_px": round(top - ay, 1),
-                                                    "left_px": round(left - ax, 1), "right_px": round(ax + aw - right, 1),
-                                                    "fits": fits})
-                if fits and choice is None:
-                    choice = "low" if low else "default"
-            row["choice"] = choice
+            shapes = circles(side)
+            top = min(cy - r for _, cy, r in shapes) * k + head_top
+            left = min(cx - r for cx, _, r in shapes) * k + center_x
+            right = max(cx + r for cx, _, r in shapes) * k + center_x
+            row.update(top_px=round(top - ay, 1), left_px=round(left - ax, 1), right_px=round(ax + aw - right, 1),
+                       fits=top >= ay and left >= ax and right <= ax + aw)
             result.setdefault(size, {})[side] = row
     return result
 
 
 def sweep(renderer, points, base_pose):
-    """所有可能的头姿（歪头 ±6°、头部上下 −10～22 原图像素）下，三种位置的最小间距。"""
+    """所有可能的头姿（歪头 ±6°、头部上下 −10～22 原图像素）下，两侧到花饰的最小间距。"""
     from dataclasses import replace
     worst = {}
-    for side, low in (("left", False), ("right", False), ("right", True)):
-        shapes = circles(side, low)
+    for side in ("left", "right"):
+        shapes = circles(side)
         best = math.inf
         for roll in range(-6, 7):
             for head_y in (-10.0, 0.0, 11.0, 22.0):
                 pose = replace(base_pose, head_roll=float(roll), head_y=base_pose.head_y + head_y)
                 best = min(best, clearance(shapes, flower_base(renderer, points, pose)))
-        worst[f"{side}{'-low' if low else ''}"] = round(best, 2)
+        worst[side] = round(best, 2)
     return worst
 
 
@@ -152,7 +145,7 @@ class V35Preview(Preview):
             return
         pop = o.prop_scale if o.prop else 1.0
         alpha = o.prop_alpha if o.prop else 1.0
-        shapes = circles(self.side, False, pop)
+        shapes = circles(self.side, pop)
         self.checks["bubble_frames"] += 1
         gap = clearance(shapes, flower_base(self.renderer, self.points, self.pose))
         self.checks["min_clearance"] = min(self.checks["min_clearance"], gap)
@@ -219,7 +212,7 @@ def clip(name: str, seed: int):
             times = [18.5 + t for t in frame_times(5.0)]
             first = simulate((*tool(0.0, 24.0, "WebFetch", "f1"),), times, seed)
             second = simulate((*tool(0.0, 24.0, "Agent", "a1"),), times, seed)
-            captions = ([f"联网 {t:4.1f}s：超过 20 秒后道具浮动、不出三点" for t in times]
+            captions = ([f"联网 {t:4.1f}s：超过 20 秒后嘟嘴、不出三点" for t in times]
                         + [f"子代理 {t:4.1f}s：没有道具，照旧出三点" for t in times])
             return first + second, "left", captions
         case "mixed":
@@ -279,9 +272,8 @@ def write_log(results: dict) -> None:
         lines.append(f"  可用区 {SCREEN[2]}×{SCREEN[3]}，人物本体推到屏幕最上沿：")
         for size, row in b["screen"].items():
             for side, r in row.items():
-                tried = "；".join(f"{'低位' if t['low'] else '默认'} 顶 {t['top_px']}px 左 {t['left_px']}px 右 {t['right_px']}px "
-                                 f"{'OK' if t['fits'] else '放不下'}" for t in r["tried"])
-                lines.append(f"  {size:>3} {side:5s} → {r['choice']}  （{tried}）")
+                lines.append(f"  {size:>3} {side:5s} 顶 {r['top_px']}px 左 {r['left_px']}px 右 {r['right_px']}px "
+                             f"{'OK' if r['fits'] else '放不下'}")
         lines += ["", "[参数]", f"  {b['params']}", "", "[片段节奏]"]
         for name, rows in b["timeline"].items():
             lines.append(f"  {name}: " + " | ".join(rows))
@@ -293,7 +285,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("clips", nargs="*", help=f"默认全部：{', '.join(CLIPS)}")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--geometry-only", action="store_true", help="只重算几何自检（改了 BUBBLE_FLOWER_LOW 这类 GIF 用不到的参数时）")
+    parser.add_argument("--geometry-only", action="store_true", help="只重算几何自检")
     args = parser.parse_args(argv)
     if unknown := set(args.clips) - set(CLIPS):
         parser.error(f"未知片段：{', '.join(sorted(unknown))}")

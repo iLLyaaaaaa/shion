@@ -2,7 +2,7 @@
 
 坐标以 260 高的人物为基准，原点在静止时的头顶中心；气泡总在远离屏幕边缘的一侧。
 side 是诗音鼓脸颊的一侧："left"（在屏幕右半边）时气泡在头左；"right"（在屏幕左半边）时
-气泡在头右，也就是有花饰的一侧：默认抬到花饰上方，到屏幕最上沿放不下时换到花饰外侧低位。
+气泡在头右。两侧同一高度、基本镜像；头右有花饰，所以那一侧稍微靠外、尾巴角度略有不同。
 """
 from __future__ import annotations
 
@@ -20,10 +20,9 @@ BASE_FIGURE = 260
 BUBBLE_R = 26                       # 大气泡半径
 PROP_SIZE = 32                      # 道具长边
 BUBBLE_FAR = (98, 32)               # 没有花饰的一侧（side == "left"，气泡在头左）
-BUBBLE_FLOWER = (60, -10)           # 花饰一侧（side == "right"，气泡在头右），抬到花饰上方
-BUBBLE_FLOWER_LOW = (126, 34)       # 花饰一侧、屏幕顶部放不下时：放到花饰外侧
+BUBBLE_FLOWER = (102, 32)           # 花饰一侧（side == "right"，气泡在头右）
 # 小泡泡指向的点（只用来定尾巴方向）。三个圆在各种头姿下都不碰人物轮廓（tests/test_work_overlay.py）
-TAIL_FROM = {BUBBLE_FAR: (85.64, 70.04), BUBBLE_FLOWER: (20.1, -7.21), BUBBLE_FLOWER_LOW: (87.55, 45.03)}
+TAIL_FROM = {BUBBLE_FAR: (85.64, 70.04), BUBBLE_FLOWER: (95.05, 71.39)}
 # 两个小泡泡：(半径, 与大气泡边缘的间距)，沿圆心 → 指向点排开；彼此和大气泡之间都留缝，粗描边不粘连
 TAIL = ((4.6, 4.5), (3.0, 17.5))
 BUBBLE_FILL, BUBBLE_LINE, BUBBLE_LINE_WIDTH = "#FFFFFF", "#A96F6E", 3.0   # 玫瑰棕
@@ -37,18 +36,15 @@ def prop_path(name: str):
     return PROPS_DIR / f"{name}.png"
 
 
-def placement(side: str, low: bool = False):
+def placement(side: str):
     """(圆心, 头侧点, 方向)。方向 +1：基准 x 朝右；side == "left" 时气泡在头左。"""
-    if side == "left":
-        center = BUBBLE_FAR
-    else:
-        center = BUBBLE_FLOWER_LOW if low else BUBBLE_FLOWER
+    center = BUBBLE_FAR if side == "left" else BUBBLE_FLOWER
     return center, TAIL_FROM[center], (-1 if side == "left" else 1)
 
 
-def circles(side: str, low: bool = False, scale: float = 1.0):
+def circles(side: str, scale: float = 1.0):
     """[(cx, cy, r)]，基准单位，相对头顶中心；第一个是大气泡。弹出缩放以大气泡圆心为中心。"""
-    (ax, ay), (hx, hy), d = placement(side, low)
+    (ax, ay), (hx, hy), d = placement(side)
     out = [(d * ax, ay, BUBBLE_R * scale)]
     vx, vy = hx - ax, hy - ay
     length = math.hypot(vx, vy)
@@ -56,11 +52,6 @@ def circles(side: str, low: bool = False, scale: float = 1.0):
         dist = (BUBBLE_R + gap + radius) * scale
         out.append((d * (ax + vx / length * dist), ay + vy / length * dist, radius * scale))
     return out
-
-
-def needs_low(side: str, head_y: float, scale: float, screen_top: float) -> bool:
-    """花饰一侧的默认位置高过屏幕可用区顶边时换到低位。"""
-    return side == "right" and head_y + min(cy - r for _, cy, r in circles(side)) * scale < screen_top
 
 
 class WorkBubble(QWidget):
@@ -74,7 +65,6 @@ class WorkBubble(QWidget):
         self.prop: str | None = None
         self.pop, self.alpha, self.hop = 1.0, 1.0, 0.0
         self.side = "left"
-        self.low = False
         self.scale = 1.0
         self.origin = QPointF()        # 小窗左上角相对头顶中心（逻辑像素）
         self._pixmaps: dict[str, QPixmap] = {}
@@ -89,13 +79,12 @@ class WorkBubble(QWidget):
     def active(self) -> bool:
         return self.dots > 0 or self.prop is not None
 
-    def place(self, head_top: QPoint, scale: float, side: str, screen_top: float) -> None:
+    def place(self, head_top: QPoint, scale: float, side: str) -> None:
         """head_top：人物头顶中心（全局坐标）；scale：人物高度 / 260。"""
-        low = needs_low(side, head_top.y(), scale, screen_top)
-        if (scale, side, low) != (self.scale, self.side, self.low):
-            self.scale, self.side, self.low = scale, side, low
+        if (scale, side) != (self.scale, self.side):
+            self.scale, self.side = scale, side
             self.update()
-        shapes = circles(side, low)
+        shapes = circles(side)
         x0 = math.floor((min(cx - r for cx, _, r in shapes) - PAD) * scale)
         y0 = math.floor((min(cy - r for _, cy, r in shapes) - PAD) * scale)
         x1 = math.ceil((max(cx + r for cx, _, r in shapes) + PAD) * scale)
@@ -134,7 +123,7 @@ class WorkBubble(QWidget):
         def point(x: float, y: float) -> QPointF:
             return QPointF(x * k - self.origin.x(), y * k - self.origin.y())
 
-        shapes = circles(self.side, self.low, pop)
+        shapes = circles(self.side, pop)
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
