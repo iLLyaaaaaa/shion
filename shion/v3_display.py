@@ -131,7 +131,8 @@ def _q(value: float, step: float) -> int:
     return round(value / step)
 
 
-def draw_key(expression: str, pose, texture_scale: float, frame_key: tuple, arms: str = "default"):
+def draw_key(expression: str, pose, texture_scale: float, frame_key: tuple, arms: str = "default",
+             typing_up: bool = False):
     """量化后的“这一帧长什么样”；与上一帧相同就不必重画。
 
     位移量化到 0.25 设备像素，角度到 0.1°，比例/进度到 0.02。
@@ -151,6 +152,7 @@ def draw_key(expression: str, pose, texture_scale: float, frame_key: tuple, arms
         _q(pose.body_roll, _ANGLE_STEP), _q(pose.root_roll, _ANGLE_STEP),
         tuple(_q(v, position) for v in pose.root_offset),
         arms,
+        typing_up,
     )
 
 

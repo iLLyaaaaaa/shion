@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RIG = ROOT / "assets" / "sprites" / "v3" / "rig.json"
 BENDING = {"side_hair_l", "side_hair_r", "ribbon"}
 ROTATING = {"bangs", "ahoge", "flower"}
+_TYPING_UP = {}  # 抬手帧原图：路径 -> RGBA
 BODY = {"body", "body_under", "arm_l", "arm_r", "arms_hold"}
 HOLD = "hold"  # Settings.arms：抱电脑整块替换两条手臂（S8）
 LEGS = {"leg_l", "leg_r"}
@@ -154,13 +155,22 @@ class Rig:
                 ("variant" not in self.parts[n] or self.parts[n]["variant"] == expression) and
                 (n != "arms_hold" or hold) and not (hold and n in ("arm_l", "arm_r"))]
 
-    def rest(self, expression, underlays_only=False, original=False, arms="default"):
+    def typing_up_image(self):
+        """打字抬手帧（与 arms_hold 同框同坐标）：第一次用到才读，两侧 rig 共用一份。"""
+        path = self.path.parent / self.data["hold"]["typing_up"]["file"]
+        if path not in _TYPING_UP:
+            with Image.open(path) as image:
+                _TYPING_UP[path] = image.convert("RGBA")
+        return _TYPING_UP[path]
+
+    def rest(self, expression, underlays_only=False, original=False, arms="default", typing_up=False):
         canvas = Image.new("RGBA", self.size)
         for n in self.active(expression, underlays_only, arms):
             p = self.parts[n]
             if expression!='smug' and self.face_plate and p.get('role'):
                 continue  # The complete plate draws these once, above bangs.
             image = self.face_base if n=='head_skin' and expression!='smug' else self.images[n]
+            if n=='arms_hold' and typing_up:image=self.typing_up_image()
             if expression!='smug' and n in self.face_hair_images:image=self.face_hair_images[n]
             if p.get('role')=='mouth':image=without_brows(self,n)
             canvas.alpha_composite(image, (p["x"], p["y"]))
@@ -201,6 +211,7 @@ class Renderer:
                          if n in BODY|LEGS or rig.parts[n]["source"]=="gpt_underlay"}
         self.rest_cache = {}
         self.face_cache = {}
+        self.typing_up_texture = None  # 第一次打字时才建
         # Padding covers the largest supported pinch without clipping cheeks.
         p = rig.parts["head_skin"]
         self.face_texture = Texture(rig.images["head_skin"], (p["x"], p["y"]), scale, 205)
@@ -343,9 +354,9 @@ class Renderer:
 
     def _render_rig(self, settings: Settings, pose: Pose) -> QImage:
         if pose.rig_is_rest:
-            key = (settings.expression, settings.underlays_only, settings.arms)
+            key = (settings.expression, settings.underlays_only, settings.arms, settings.typing_up)
             if key not in self.rest_cache:
-                im = self.rig.rest(key[0], key[1], arms=key[2])
+                im = self.rig.rest(key[0], key[1], arms=key[2], typing_up=key[3])
                 size = tuple(round(x * self.scale) for x in im.size)
                 if im.size != size:
                     im = im.resize(size, Image.Resampling.LANCZOS)
@@ -380,10 +391,16 @@ class Renderer:
         matrices=self.matrices(pose)
         for n in self.rig.active(settings.expression, arms=settings.arms):
             if n not in BODY|LEGS:continue
-            tex=self.textures[n]
+            tex=self._typing_texture() if n=='arms_hold' and settings.typing_up else self.textures[n]
             self._draw(painter,tex.image,tex.x,tex.y,matrices[n])
         painter.end()
         return im
+
+    def _typing_texture(self):
+        if self.typing_up_texture is None:
+            part=self.rig.parts['arms_hold']
+            self.typing_up_texture=Texture(self.rig.typing_up_image(),(part['x'],part['y']),self.scale,2)
+        return self.typing_up_texture
 
     def _surface_frame(self,settings,pose):
         from .sampling import submit_paint

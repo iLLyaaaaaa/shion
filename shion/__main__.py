@@ -71,7 +71,10 @@ def main(argv: list[str] | None = None) -> int:
     motion.add_argument("--gesture", choices=["pinch", "pat", "knock", "tickle", "lift"],
                         help="截图用：捏脸 / 摸头 / 敲头 / 挠痒 / 拎起，让动画器走到手势的第 --at 秒")
     p.add_argument("--side", choices=["left", "right"], default=None, help="截图用：鼓脸颊的一侧（不自动换边）")
-    p.add_argument("--work-motion", choices=["focus", "thinking", "success", "failure", "tilt"],
+    p.add_argument("--snapshot-bg", choices=["white", "dark"], help="截图用：铺纯白或深色底")
+    p.add_argument("--work-motion", choices=["focus", "thinking", "success", "failure", "tilt", "typing-up",
+                                             "prop-book", "prop-magnifier", "prop-terminal",
+                                             "prop-telescope", "prop-top", "think-prop"],
                    help="截图用：working 状态下的工作小动作（--at 是取帧后再过几秒）")
     args = p.parse_args(argv)
 
@@ -103,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
                             height=args.height, activity=args.activity, nod=args.nod,
                             gesture=args.gesture, side=args.side, chips=args.chips,
                             chips_side=args.chips_side, chips_overlays=args.chips_overlays,
-                            work_motion=args.work_motion)
+                            work_motion=args.work_motion, background=args.snapshot_bg)
     return app.run()
 
 

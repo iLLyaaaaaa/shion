@@ -140,3 +140,51 @@ def test_blink_keeps_neck_transform_and_non_eye_face_at_fixed_pose(standing_rend
     rig_points = inverse @ np.stack((xs / renderer.scale, ys / renderer.scale, np.ones(len(xs))))
     assert rig_points[1].min() > 425
     assert rig_points[1].max() < 580
+
+
+# ---- 3.5 打字抬手帧 ----
+def _hold_settings(**kwargs):
+    return Settings(expression="neutral", pinch=False, sway=False, blink=False, breath=False,
+                    arms="hold", **kwargs)
+
+
+@pytest.mark.parametrize("head_y", [0.0, FOCUS_DROP])
+def test_typing_frame_differs_only_around_the_hands(standing_renderer, head_y):
+    """静止（rest_cache）和合成两条路径：抬手帧和按下帧只在 arms_hold 框里不同。"""
+    renderer, pose = standing_renderer, Pose(head_y=head_y)
+    down, up = (np.asarray(to_pil(renderer.render(_hold_settings(typing_up=flag), pose)), np.int16)
+                for flag in (False, True))
+    changed = np.abs(down - up).max(axis=2) > 8
+    assert changed.sum() > 50
+    part, k = renderer.rig.parts["arms_hold"], renderer.scale
+    ys, xs = np.nonzero(changed)
+    assert xs.min() >= part["x"] * k - 2 and xs.max() <= (part["x"] + part["size"][0]) * k + 2
+    assert ys.min() >= part["y"] * k - 2 and ys.max() <= (part["y"] + part["size"][1]) * k + 2
+    # 手部只占整块手臂的一小部分
+    assert np.ptp(xs) < part["size"][0] * k * 0.6 and np.ptp(ys) < part["size"][1] * k * 0.6
+    again = np.asarray(to_pil(renderer.render(_hold_settings(), pose)), np.int16)
+    assert np.array_equal(again, down)  # 缓存没有串帧
+
+
+def test_rest_cache_and_draw_key_include_the_typing_flag(standing_renderer):
+    from shion.v3_display import draw_key
+    renderer = standing_renderer
+    for flag in (False, True):
+        renderer.render(_hold_settings(typing_up=flag), Pose())
+    assert {key[3] for key in renderer.rest_cache if key[2] == "hold"} == {False, True}
+    keys = [draw_key("neutral", Pose(), 0.4, (), "hold", flag) for flag in (False, True)]
+    assert keys[0] != keys[1]
+
+
+def test_typing_frame_is_loaded_only_when_first_needed_and_shared_by_both_sides(monkeypatch):
+    from v3proto import render
+    monkeypatch.setattr(render, "_TYPING_UP", {})
+    rigs = [Rig(cheek_side=side) for side in ("left", "right")]
+    renderers = [Renderer(rig, .2) for rig in rigs]
+    for renderer in renderers:
+        renderer.render(_hold_settings(), Pose(head_y=1.0))
+    assert render._TYPING_UP == {} and all(r.typing_up_texture is None for r in renderers)
+    assert all("arms_hold_up" not in rig.images for rig in rigs)
+    renderers[0].render(_hold_settings(typing_up=True), Pose(head_y=1.0))
+    assert len(render._TYPING_UP) == 1 and renderers[1].typing_up_texture is None
+    assert rigs[1].typing_up_image() is rigs[0].typing_up_image()

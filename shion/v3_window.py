@@ -98,6 +98,17 @@ def _build_side(rig, side, scale):
 _QUIT_HOOKED = False
 
 
+def _work_moving(previous: Motion, motion: Motion) -> bool:
+    """这一帧要不要保持快帧：头身在动、正在打字，或气泡在弹出 / 小跳 / 淡出 / 浮动。
+    气泡停着不动时不算（它的年龄每帧都在变）。"""
+    def body(m: Motion) -> Motion:
+        return replace(m, typing=False, keying=False, prop=None, prop_age=0.0,
+                       prop_scale=1.0, prop_alpha=1.0, prop_hop=0.0)
+
+    bubble = motion.prop is not None and (motion.prop_scale < 1 or motion.prop_alpha < 1 or motion.prop_hop != 0)
+    return body(motion) != body(previous) or motion.keying or motion.prop != previous.prop or bubble
+
+
 def _hook_quit() -> None:
     """应用退出时关掉后台预热线程（atexit 之外再保险一次，进程收尾前就停）。"""
     global _QUIT_HOOKED
@@ -594,7 +605,7 @@ class V3PetWindow(PetWindow):
             pose.root_offset = (0.0, 0.0)  # 窗口自己在动；root_roll / 身体 / 手臂照常
         raw = pose  # 叠加状态姿态之前的原始姿态：scene 的呼吸、敲头、摸头从这里取
         pose, posing = self._v3_state_pose(pose, now, dt)
-        pose, expression, work_moving, dots = self._v3_apply_work(pose, expression)
+        pose, expression, work_moving, overlay = self._v3_apply_work(pose, expression)
         posing = posing or work_moving
         scene_sig = self._v3_scene_update(now, f, raw)
         scene_w = self._v3_scene_w
@@ -629,10 +640,12 @@ class V3PetWindow(PetWindow):
             self._timer.setInterval(interval)
         frame_key = (round(f.sx / 0.002), round(f.sy / 0.002), round(f.angle / 0.1),
                      round(self._jump_offset * 4))
-        key = draw_key(expression, pose, self.v3_texture_scale, frame_key, self._v3_settings.arms)
+        settings = self._v3_settings
+        settings.typing_up = overlay.typing and settings.arms == "hold" and scene_w <= 0.0
+        key = draw_key(expression, pose, self.v3_texture_scale, frame_key, settings.arms, settings.typing_up)
         self._sync_sleep_z(now, f)
         self._frame = f
-        self._sync_work_dots(0 if scene_w > 0.0 else dots)
+        self._sync_work_bubble(Motion() if scene_w > 0.0 else overlay)
         self._v3_pose = pose
         scene_same = scene_sig is not None and scene_sig == self._v3_scene_sig
         self._v3_scene_sig = scene_sig
@@ -901,19 +914,20 @@ class V3PetWindow(PetWindow):
         self._v3_work_sample = Motion()
         if motion is None:
             self._v3_motion.working_nod = True
-            self._sync_work_dots(0)
+            self._v3_settings.typing_up = False
+            self._sync_work_bubble(Motion())
 
     def _v3_apply_work(self, pose, expression: str):
         """采样小动作；只在显示 working 时叠加（别的状态也照常采样，让它继续计时）。
-        返回 (pose, 表情, 是否在动, 思考点数)。"""
+        返回 (pose, 表情, 是否在动, 手和气泡要显示的取样)。"""
         work = self._v3_work
         if work is None:
-            return pose, expression, False, 0
+            return pose, expression, False, Motion()
         work.set_interacting(self._v3_busy())
         motion = work.sample()
         previous, self._v3_work_sample = self._v3_work_sample, motion
         if self.sprite_name != "working" or pose.reaction_face is not None:
-            return pose, expression, False, 0
+            return pose, expression, False, Motion()
         angles = dict(pose.angles)
         if motion.ahoge:
             angles["ahoge"] = angles.get("ahoge", 0.0) + motion.ahoge
@@ -928,20 +942,21 @@ class V3PetWindow(PetWindow):
         if eye_drop or motion.face != Motion().face:
             expression = face_alias(self._v3_rig, motion.face, eye_drop)
             self._v3_settings.expression = expression
-        return pose, expression, motion != previous, motion.dots
+        return pose, expression, _work_moving(previous, motion), motion
 
-    def _sync_work_dots(self, dots: int) -> None:
+    def _sync_work_bubble(self, motion: Motion) -> None:
         overlay = self._work_dots
+        visible = bool(motion.dots or motion.prop)
         if overlay is None:
-            if not dots:
+            if not visible:
                 return
-            from shion.work_overlay import ThinkingDots
+            from shion.work_overlay import WorkBubble
             from shion.windowing import set_topmost
-            overlay = self._work_dots = ThinkingDots(self)
+            overlay = self._work_dots = WorkBubble(self)
             set_topmost(overlay, bool(self.windowFlags() & Qt.WindowStaysOnTopHint))
-        if dots:
+        if visible:
             self._place_work_dots()
-        overlay.show_dots(dots)
+        overlay.show_motion(motion)
 
     def _place_work_dots(self) -> None:
         from shion.work_overlay import BASE_FIGURE
@@ -949,7 +964,8 @@ class V3PetWindow(PetWindow):
         figure = (rig.v3_foot[1] - rig.v3_visible[1]) * self._v3_scale
         anchor = self.head_anchor()
         top = QPoint(anchor.x(), anchor.y() - round(self._sh * 0.04))
-        self._work_dots.place(top, figure / BASE_FIGURE, self._v3_side == "right")
+        screen_top = self._screen_avail(self.geometry().center()).top()
+        self._work_dots.place(top, figure / BASE_FIGURE, self._v3_side, screen_top)
 
     def start_chewing(self, seconds: float) -> None:
         """喂零食：点头咀嚼 seconds 秒。"""

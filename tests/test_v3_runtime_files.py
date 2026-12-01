@@ -62,6 +62,19 @@ def test_scipy_excludes_never_overlap_loaded_modules(trace):
         assert not [m for m in loaded if m == sub or m.startswith(sub + ".")], sub
 
 
+def test_work_bubble_and_typing_assets_are_shipped():
+    """打字抬手帧和气泡道具：运行时用到的路径都要在打包清单里。"""
+    from shion.work_motion import PROP_OF_KIND
+    from shion.work_overlay import prop_path
+    from v3proto.render import DEFAULT_RIG
+    rig = json.loads(DEFAULT_RIG.read_text(encoding="utf-8"))
+    used = [DEFAULT_RIG.parent / rig["hold"]["typing_up"]["file"], *map(prop_path, PROP_OF_KIND.values())]
+    shipped = set(runtime_files(ROOT))
+    assert len(used) == 5
+    for path in used:
+        assert path.is_file() and path.relative_to(ROOT).as_posix() in shipped, path
+
+
 def test_spec_datas_match_the_list_and_skip_sources():
     from tools.v3_bundle_files import spec_datas
     datas = spec_datas(ROOT)

@@ -428,6 +428,9 @@ def check_bundle(bundle: Path, evidence: Path, expected_version: str) -> dict:
             require(v3["frozen"] and v3["checks"] and v3["states"] == 16, "frozen-v3-self-check")
             require(v3["scipy"] and v3["pillow"] and any(m.startswith("scipy.ndimage") for m in v3["scipy_modules"]),
                     "frozen-scipy-pillow-load")
+            require({"work-typing-frame", "work-prop-book-image", "work-prop-magnifier-image",
+                     "work-prop-terminal-image", "work-prop-telescope-image"} <= set(v3["checks"]),
+                    "frozen-typing-and-prop-assets")
             shutil.copy2(v3_json, evidence / v3_json.name)
             report["v3"] = {key: v3[key] for key in ("scipy", "pillow", "opened_count", "scene_widths")}
             report["v3"]["seconds"] = round(time.monotonic() - started, 1)

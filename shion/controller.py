@@ -885,7 +885,8 @@ class PetController(QObject):
             kind = "Stop"
         else:
             return None
-        short = motion.event(kind, session=key[0], tool_id=key[1])
+        parsed = parse_working(detail) if kind == "PreToolUse" else None  # 只取类别，不碰内容
+        short = motion.event(kind, session=key[0], tool_id=key[1], tool=parsed[0] if parsed else "other")
         if kind == "Stop":
             self._forget_work_asking(key[0])
         elif kind == "PreToolUse" and waits_user:

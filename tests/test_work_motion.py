@@ -7,6 +7,8 @@ from shion.work_motion import (
     REPEAT_FAILURE_LENGTH, SHORT_GAP, STOP_GRACE,
     SUCCESS_COOLDOWN, THINK_AFTER, THINK_DOT_STEP, TILT_BLINK_AT, TILT_BLINK_LENGTH,
     TILT_HOLD, TILT_IN, TILT_OUT, YAWN_AFTER, YAWN_GAP,
+    PROP_FADE, PROP_HOP, PROP_HOP_HEIGHT, PROP_LINGER, PROP_MIN_SHOW, PROP_OF_KIND,
+    PROP_POP, PROP_POP_FROM, TYPING_MIN,
     Face, Motion, WorkMotion,
 )
 
@@ -347,3 +349,232 @@ def test_event_reports_the_short_action_it_started(motion):
     scheduler.set_interacting(True)
     assert fire(200, "PostToolUseFailure") is None
     assert fire(201, "Stop", "") is None
+
+
+# ---- 3.5 打字与道具气泡 ----
+def tool_event(motion, when, kind, tool="a", category="", *, session="session", provider="claude_code"):
+    clock, scheduler = motion
+    clock.now = when
+    scheduler.event(kind, session=session, tool_id=tool, tool=category, provider=provider)
+
+
+def frames(motion, start, end, step=1 / 60):
+    return [sample(motion, start + i * step) for i in range(round((end - start) / step))]
+
+
+@pytest.mark.parametrize("category, prop", sorted(PROP_OF_KIND.items()))
+def test_prop_follows_the_tool_category(motion, category, prop):
+    tool_event(motion, 0, "PreToolUse", category=category)
+    got = sample(motion, 0.5)
+    assert got.prop == prop and not got.typing and not got.keying
+
+
+@pytest.mark.parametrize("category", ["agent", "other", "", "edit", "write"])
+def test_other_categories_have_no_prop(motion, category):
+    tool_event(motion, 0, "PreToolUse", category=category)
+    assert all(m.prop is None for m in frames(motion, 0, 3))
+
+
+@pytest.mark.parametrize("category", ["edit", "write"])
+def test_typing_lasts_at_least_the_minimum_after_a_quick_edit(motion, category):
+    tool_event(motion, 0, "PreToolUse", category=category)
+    tool_event(motion, 0.05, "PostToolUse")
+    during = frames(motion, 0.05, TYPING_MIN[0])
+    assert all(m.keying for m in during)
+    ups = sum(b.typing and not a.typing for a, b in zip(during, during[1:]))
+    assert 2 <= ups <= 5  # 约 3～4 次/秒
+    assert any(not m.typing for m in during)
+    assert not any(m.keying or m.typing for m in frames(motion, TYPING_MIN[1] + 0.01, 3))
+
+
+def test_typing_continues_while_the_edit_tool_is_running(motion):
+    tool_event(motion, 0, "PreToolUse", category="edit")
+    late = frames(motion, 8, 10)
+    assert all(m.keying for m in late) and any(m.typing for m in late)
+    tool_event(motion, 10, "PostToolUse")
+    assert not sample(motion, 10.01).keying
+
+
+def test_typing_rhythm_is_reproducible_with_the_same_seed():
+    def run_once():
+        clock = Clock()
+        pair = clock, WorkMotion(clock, seed=5)
+        tool_event(pair, 0, "PreToolUse", category="edit")
+        return [m.typing for m in frames(pair, 0, 6)]
+
+    assert run_once() == run_once()
+
+
+def test_interaction_and_quiet_stop_typing_and_bubble(motion):
+    tool_event(motion, 0, "PreToolUse", "e", "edit")
+    tool_event(motion, 0, "PreToolUse", "r", "read")
+    clock, scheduler = motion
+    assert sample(motion, 0.5).keying and sample(motion, 0.5).prop == "book"
+    scheduler.set_interacting(True)
+    assert sample(motion, 0.6) == Motion()
+    scheduler.set_interacting(False)
+    assert sample(motion, 0.7).keying and sample(motion, 0.7).prop == "book"
+    scheduler.set_activity("quiet")
+    quiet = sample(motion, 0.8)
+    assert not (quiet.keying or quiet.typing or quiet.prop or quiet.dots)
+
+
+def test_failure_stops_typing_and_hides_the_bubble(motion):
+    tool_event(motion, 0, "PreToolUse", "e", "edit")
+    tool_event(motion, 0, "PreToolUse", "r", "read")
+    tool_event(motion, 0, "PreToolUse", "x", "bash")
+    tool_event(motion, 0.5, "PostToolUseFailure", "x")
+    got = sample(motion, 0.6)
+    assert got.short == "failure" and not (got.keying or got.typing or got.prop or got.dots)
+    after = sample(motion, 2.5)
+    assert after.short is None and after.keying and after.prop == "book"
+
+
+def test_success_stops_typing_but_keeps_the_lingering_bubble(motion):
+    tool_event(motion, 0, "PreToolUse", "e", "edit")
+    tool_event(motion, 0, "PreToolUse", "r", "read")
+    tool_event(motion, 5.5, "PostToolUse", "r")
+    got = sample(motion, 5.6)
+    assert got.short == "success" and not got.keying and got.prop == "book"
+    assert sample(motion, 6.5).keying
+
+
+def test_yawn_stops_typing_and_hides_the_bubble(motion):
+    tool_event(motion, 0, "PreToolUse", "e", "edit")
+    tool_event(motion, 0, "PreToolUse", "r", "read")
+    got = sample(motion, YAWN_AFTER + 0.1)
+    assert got.short == "yawn" and not (got.keying or got.typing or got.prop or got.dots)
+
+
+def test_waiting_for_permission_stops_typing_and_bubble_then_resumes(motion):
+    clock, scheduler = motion
+    tool_event(motion, 0, "PreToolUse", "e", "edit")
+    tool_event(motion, 0, "PreToolUse", "r", "read")
+    sample(motion, 0.3)
+    clock.now = 0.4
+    scheduler.set_waiting("session", True)
+    got = sample(motion, 0.4 + PROP_FADE + 0.01)
+    assert not (got.keying or got.typing or got.prop)
+    clock.now = 20
+    scheduler.set_waiting("session", False)
+    back = sample(motion, 20.2)
+    assert back.keying and back.prop == "book"
+
+
+def test_denied_edit_stops_typing(motion):
+    clock, scheduler = motion
+    tool_event(motion, 0, "PreToolUse", "e", "edit")
+    clock.now = 0.2
+    scheduler.drop_latest("session")
+    assert not sample(motion, 0.3).keying
+
+
+def test_parallel_props_show_the_latest_started_and_ignore_waiting_sessions(motion):
+    clock, scheduler = motion
+    tool_event(motion, 0, "PreToolUse", "r", "read")
+    tool_event(motion, 1, "PreToolUse", "b", "bash", session="other")
+    assert sample(motion, 1.5).prop == "terminal"
+    clock.now = 2
+    scheduler.set_waiting("other", True)
+    assert sample(motion, 2.1).prop == "book"
+    scheduler.set_waiting("other", False)
+    assert sample(motion, 2.2).prop == "terminal"
+
+
+def test_bubble_pops_immediately_stays_the_minimum_then_fades(motion):
+    tool_event(motion, 0, "PreToolUse", "r", "read")
+    first = sample(motion, 0)
+    assert first.prop == "book" and first.prop_scale == pytest.approx(PROP_POP_FROM)
+    tool_event(motion, 0.05, "PostToolUse", "r")
+    assert sample(motion, PROP_POP + 0.01).prop_scale == 1
+    # 续接 1.5 秒比最短停留 1.2 秒晚
+    close = 0.05 + PROP_LINGER
+    assert sample(motion, close - 0.01).prop_alpha == 1
+    assert 0 < sample(motion, close + PROP_FADE / 2).prop_alpha < 1
+    assert sample(motion, close + PROP_FADE + 0.01).prop is None
+
+
+def test_minimum_show_applies_when_the_linger_ends_earlier(motion):
+    clock, scheduler = motion
+    tool_event(motion, 0, "PreToolUse", "r", "read")
+    clock.now = 0.1
+    scheduler.drop_tool("session", "r")
+    assert sample(motion, max(PROP_MIN_SHOW, 0.1 + PROP_LINGER) - 0.01).prop_alpha == 1
+
+
+def test_same_category_continues_without_popping_again(motion):
+    tool_event(motion, 0, "PreToolUse", "r1", "read")
+    tool_event(motion, 0.1, "PostToolUse", "r1")
+    tool_event(motion, 1.0, "PreToolUse", "r2", "read")
+    got = sample(motion, 1.01)
+    assert got.prop == "book" and got.prop_age == pytest.approx(1.01)
+    assert got.prop_scale == 1 and got.prop_hop == 0
+
+
+def test_category_change_swaps_in_place_with_a_hop(motion):
+    tool_event(motion, 0, "PreToolUse", "r", "read")
+    tool_event(motion, 0.1, "PostToolUse", "r")
+    tool_event(motion, 1.0, "PreToolUse", "g", "search")
+    got = sample(motion, 1.0 + PROP_HOP / 2)
+    assert got.prop == "magnifier" and got.prop_age > 1 and got.prop_scale == 1
+    assert got.prop_hop == pytest.approx(PROP_HOP_HEIGHT)
+    assert sample(motion, 1.0 + PROP_HOP + 0.01).prop_hop == 0
+
+
+def test_bubble_pops_again_after_it_has_closed(motion):
+    tool_event(motion, 0, "PreToolUse", "r1", "read")
+    tool_event(motion, 0.1, "PostToolUse", "r1")
+    assert sample(motion, 3).prop is None
+    tool_event(motion, 4, "PreToolUse", "r2", "read")
+    assert sample(motion, 4).prop_age == 0
+
+
+def test_typing_closes_a_leftover_bubble_even_between_samples(motion):
+    tool_event(motion, 0, "PreToolUse", "r", "read")
+    tool_event(motion, 0.1, "PostToolUse", "r")
+    tool_event(motion, 0.3, "PreToolUse", "e", "edit")  # 仍在最短停留和续接里
+    assert sample(motion, 0.3 + PROP_FADE / 2).prop_alpha == pytest.approx(0.5)
+    assert sample(motion, 0.3 + PROP_FADE + 0.01).prop is None
+
+
+def test_typing_keeps_the_bubble_when_a_prop_tool_is_running(motion):
+    tool_event(motion, 0, "PreToolUse", "b", "bash")
+    tool_event(motion, 0.5, "PreToolUse", "e", "edit")
+    got = sample(motion, 1.5)
+    assert got.prop == "terminal" and got.prop_alpha == 1 and got.keying
+
+
+def test_expired_bubble_is_gone_at_the_next_event_not_only_at_samples(motion):
+    tool_event(motion, 0, "PreToolUse", "r1", "read")
+    tool_event(motion, 0.1, "PostToolUse", "r1")
+    tool_event(motion, 10, "PreToolUse", "r2", "read")  # 中间没有任何采样
+    assert sample(motion, 10).prop_age == 0
+
+
+def test_long_prop_tool_floats_without_dots(motion):
+    tool_event(motion, 0, "PreToolUse", "w", "web")
+    got = frames(motion, THINK_AFTER + 0.5, THINK_AFTER + 3)
+    assert all(m.thinking and m.dots == 0 and m.prop == "telescope" and m.face == Face(mouth="pout")
+               for m in got)
+    assert min(m.prop_hop for m in got) < -1 and max(m.prop_hop for m in got) > 1
+
+
+def test_long_tool_without_prop_still_shows_dots(motion):
+    tool_event(motion, 0, "PreToolUse", "a", "agent")
+    got = sample(motion, THINK_AFTER + 0.5)
+    assert got.dots > 0 and got.prop is None and got.thinking
+
+
+def test_codex_events_never_type_or_show_props(motion):
+    for category in ("read", "edit"):
+        tool_event(motion, 0, "PreToolUse", category, category, provider="codex")
+    assert sample(motion, 0.5) == Motion()
+
+
+def test_stop_fades_the_bubble_and_stops_typing(motion):
+    tool_event(motion, 0, "PreToolUse", "r", "read")
+    tool_event(motion, 0, "PreToolUse", "e", "edit")
+    tool_event(motion, 0.5, "Stop", "")
+    fading = sample(motion, 0.5 + PROP_FADE / 2)
+    assert 0 < fading.prop_alpha < 1 and not fading.keying
+    assert sample(motion, 0.5 + PROP_FADE + 0.01).prop is None

@@ -427,3 +427,70 @@ def test_question_waiting_is_always_cleared(env, ending, detail):
     send(env, "working", tool_id="next")
     run(env, THINK_AFTER + 1.5, step=0.5)
     assert env.win._v3_work_sample.thinking
+
+
+# ---- 3.5 打字与道具气泡 ----
+def working_with(env, category, tool_id="a"):
+    send(env, "working", tool_id=tool_id, detail=f'{{"tool": "{category}", "target": "x"}}')
+
+
+def typing_frames(env, seconds, step=0.03):
+    seen = []
+    for _ in range(round(seconds / step)):
+        env.advance(step)
+        seen.append(env.win._v3_settings.typing_up)
+    return seen
+
+
+def test_edit_detail_makes_the_window_type(env):
+    working_with(env, "edit")
+    env.win.set_state("working", animate=False)
+    seen = typing_frames(env, 3)
+    assert True in seen and False in seen
+    assert env.win._v3_renderer.typing_up_texture is not None
+    assert env.win._work_dots is None or not env.win._work_dots.active
+    send(env, "stop", tool_id=None)
+    run(env, 0.5)
+    assert not any(typing_frames(env, 1))
+
+
+def test_typing_changes_the_picture(env):
+    working_with(env, "write")
+    env.win.set_state("working", animate=False)
+    run(env, 1.0)
+    keys = {}
+    for _ in range(100):
+        env.advance(0.03)
+        keys.setdefault(env.win._v3_settings.typing_up, env.win._v3_key)
+    assert keys[True] is not None and keys[True][-1] is True and keys[False][-1] is False
+
+
+def test_read_detail_shows_a_prop_and_hiding_the_pet_hides_it(env):
+    working_with(env, "read")
+    env.win.set_state("working", animate=False)
+    run(env, 1.0)
+    bubble = env.win._work_dots
+    assert bubble.prop == "book" and bubble.dots == 0
+    assert bubble.mirrored == (env.win.cheek_side == "right")
+    assert not any(typing_frames(env, 0.5))
+    env.win.hide()
+    assert not bubble.isVisible()
+
+
+@pytest.mark.parametrize("detail", ["not json", '{"tool": "mystery"}', "[1]"])
+def test_unreadable_detail_counts_as_other(env, detail):
+    send(env, "working", detail=detail)
+    env.win.set_state("working", animate=False)
+    seen = typing_frames(env, 1.5)
+    assert not any(seen) and env.win._work_dots is None
+
+
+def test_turning_work_motion_off_removes_typing_and_bubble(env):
+    working_with(env, "edit", "e")
+    working_with(env, "bash", "b")
+    env.win.set_state("working", animate=False)
+    run(env, 1.0)
+    assert env.win._work_dots.prop == "terminal"
+    env.ctl.set_work_motion_enabled(False)
+    env.ctl.sync()
+    assert not env.win._work_dots.active and not any(typing_frames(env, 1))

@@ -250,11 +250,29 @@ def render_pet_snapshot(win: PetWindow, scale: int = 1) -> QImage:
         painter = QPainter(img)
         win._sleep_z.draw(painter, QPointF(win.mapFromGlobal(sleep_z_anchor(win, win._sleep_z.state))))
         painter.end()
-    if win._work_dots is not None and win._work_dots.dots:
-        painter = QPainter(img)
-        painter.translate(QPointF(win.mapFromGlobal(win._work_dots.pos())))
-        win._work_dots.draw(painter)
+    if win._work_dots is not None and win._work_dots.active:
+        img = _with_work_bubble(img, win, scale)
+    return img
+
+
+def _with_work_bubble(img: QImage, win: PetWindow, scale: int) -> QImage:
+    """气泡是另一个小窗：画进截图里；伸到主画布外时把画布扩大。"""
+    bubble = win._work_dots
+    at = win.mapFromGlobal(bubble.pos())
+    frame = QRect(QPoint(0, 0), img.deviceIndependentSize().toSize())
+    bounds = frame.united(QRect(at, bubble.size()))
+    if bounds != frame:
+        canvas = QImage(bounds.size() * scale, QImage.Format_ARGB32_Premultiplied)
+        canvas.setDevicePixelRatio(img.devicePixelRatio())
+        canvas.fill(0)
+        painter = QPainter(canvas)
+        painter.drawImage(-bounds.topLeft(), img)
         painter.end()
+        img = canvas
+    painter = QPainter(img)
+    painter.translate(QPointF(at - bounds.topLeft()))
+    bubble.draw(painter)
+    painter.end()
     return img
 
 
@@ -313,6 +331,7 @@ class SnapshotScene:
         self.close()
 
 
+SNAPSHOT_BACKGROUNDS = {"white": "#FFFFFF", "dark": "#1E1E1E"}
 GESTURES = ("pinch", "pat", "knock", "tickle", "lift")
 SIDES = ("left", "right")
 
@@ -356,14 +375,32 @@ WORK_SNAPSHOTS = {
 }
 
 
+# 打字与道具气泡的截图场景：场景名 -> (hook 工具类别, 取帧时刻；None = 第一个抬手帧)
+WORK_TOOL_SNAPSHOTS = {
+    "typing-up": ("edit", None),
+    "prop-book": ("read", 0.8),
+    "prop-magnifier": ("search", 0.8),
+    "prop-terminal": ("bash", 0.8),
+    "prop-telescope": ("web", 0.8),
+    "prop-top": ("bash", 0.8),       # 人物推到屏幕最上沿：花饰一侧的气泡换到低位
+    "think-prop": ("web", 21.5),     # 超过 20 秒的道具类工具
+}
+
+
 def apply_snapshot_work_motion(scene, name: str) -> None:
     """用假时钟给窗口挂一个小动作调度器，推进到指定动作的那一帧。"""
     from shion.work_motion import TILT_HOLD, TILT_IN, WorkMotion
     win, t = scene.win, scene.time
     motion = WorkMotion(win.monotonic_time, seed=42)
     win.set_work_motion(motion)
-    events, target = WORK_SNAPSHOTS[name]
-    motion.event("PreToolUse", tool_id="a")
+    if name == "prop-top":
+        win.move(win.x(), win._screen_avail(win.geometry().center()).top() - MARGIN_TOP)
+    if name in WORK_TOOL_SNAPSHOTS:
+        kind, target = WORK_TOOL_SNAPSHOTS[name]
+        events = ()
+    else:
+        kind, (events, target) = "other", WORK_SNAPSHOTS[name]
+    motion.event("PreToolUse", tool_id="a", tool=kind)
     start, pending, found = t[0], list(events), None
     step = 0
     while True:
@@ -373,7 +410,12 @@ def apply_snapshot_work_motion(scene, name: str) -> None:
             motion.event(pending.pop(0)[1], tool_id="a")
         t[0] = start + elapsed
         win.advance_to(t[0])
-        if target is None:
+        if name == "typing-up":
+            if elapsed >= 0.6 and win._v3_settings.typing_up:
+                return
+            if elapsed > 5:
+                raise RuntimeError("5 秒内没有出现抬手帧")
+        elif target is None:
             if found is None and win._v3_work_sample.short == "tilt":
                 found = elapsed
             if found is not None and elapsed >= found + TILT_IN + TILT_HOLD / 2:
@@ -657,11 +699,19 @@ def snapshot(
     activity: str = "normal", nod: bool = False,
     gesture: str | None = None, side: str | None = None,
     chips: str | None = None, chips_side: str | None = None, chips_overlays: str | None = None,
-    work_motion: str | None = None,
+    work_motion: str | None = None, background: str | None = None,
 ) -> int:
-    """原单帧 PNG 入口；参数、保存格式和终端输出保持不变。"""
+    """原单帧 PNG 入口；参数、保存格式和终端输出保持不变。background 另铺纯色底。"""
     img = render_snapshot(state, bubble, at, squash, lang, from_state, jump, badge, height, activity,
                           nod, gesture, side, chips, chips_side, chips_overlays, work_motion)
+    if background:
+        canvas = QImage(img.size(), QImage.Format_ARGB32_Premultiplied)
+        canvas.setDevicePixelRatio(img.devicePixelRatio())
+        canvas.fill(QColor(SNAPSHOT_BACKGROUNDS[background]))
+        painter = QPainter(canvas)
+        painter.drawImage(0, 0, img)
+        painter.end()
+        img = canvas
 
     ok = img.save(out, "PNG")
     if not ok:

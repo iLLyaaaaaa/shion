@@ -33,6 +33,24 @@ YAWN_RISE, YAWN_HOLD, YAWN_FALL = 0.7, 1.0, 0.8  # 沿用 V3 哈欠的上抻节�
 YAWN_LIFT, YAWN_STRETCH = -8.0, 0.015  # 沿用 V3 哈欠的头部抬升和身体拉伸
 SHORT_GAP = (8.0, 15.0)            # 短动作结束到下一次短动作开始的等待范围
 
+# 打字与道具气泡（3.5）
+PROP_MIN_SHOW = 1.2                 # 气泡出现后至少停留（已定 ①）
+PROP_LINGER = 1.5                   # 最后一个道具类工具结束后的续接（已定 ①）
+TYPING_MIN = (1.2, 2.0)             # 每次改文件类工具开始后至少打这么久，随机（已定 ②）
+KEY_PERIOD = (0.25, 0.33)           # 一次按键（抬起 + 按下）的周期，约 3～4 次/秒，每次单独抖动（S1 反馈两次：6～8、4～5.5 次/秒都太快）
+KEY_UP_SHARE = (0.35, 0.55)         # 一个周期里手指抬起所占比例，每次单独抖动
+KEY_PAUSE_CHANCE = 0.10             # 每次按键后停顿的概率
+KEY_PAUSE = (0.2, 0.4)              # 停顿时长；停顿时是按下帧
+KEY_CATCH_UP = 1.0                  # 太久没采样（窗口藏起来过）时从现在重排按键，不补算
+PROP_POP = 0.15                     # 弹出：整体从 PROP_POP_FROM 缩放到 1，ease-out
+PROP_POP_FROM = 0.6
+PROP_FADE = 0.15                    # 收起：淡出
+PROP_HOP, PROP_HOP_HEIGHT = 0.18, 3.0     # 换道具时道具小跳一下（高度为 260 基准单位）
+PROP_FLOAT_PERIOD, PROP_FLOAT_AMP = 2.4, 2.0  # 超过 THINK_AFTER 的工具里道具上下浮动
+
+TYPING_KINDS = ("edit", "write")    # hook 的工具类别（hooks/shion_hook.TOOL_KIND 的值）
+PROP_OF_KIND = {"read": "book", "search": "magnifier", "bash": "terminal", "web": "telescope"}
+
 _SHORT_LENGTH = {
     "tilt": TILT_IN + TILT_HOLD + TILT_OUT,
     "success": SUCCESS_LENGTH,
@@ -41,6 +59,8 @@ _SHORT_LENGTH = {
     "yawn": YAWN_RISE + YAWN_HOLD + YAWN_FALL,
 }
 _TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
+_NO_TYPING = ("yawn", "failure", "success")  # 这些短动作进行中手停在按下帧
+_NO_PROP = ("yawn", "failure")               # 这些短动作进行中不显示气泡
 
 
 @dataclass(frozen=True)
@@ -62,6 +82,21 @@ class Motion:
     eye_drop: float = 0.0
     face: Face = Face()
     dots: int = 0
+    typing: bool = False       # 这一帧手指抬起
+    keying: bool = False       # 正在一段打字里（按下帧也算）
+    prop: str | None = None    # 气泡里的道具
+    prop_age: float = 0.0      # 气泡弹出了多久
+    prop_scale: float = 1.0    # 弹出缩放
+    prop_alpha: float = 1.0    # 收起淡出
+    prop_hop: float = 0.0      # 道具相对气泡上移（260 基准单位）
+
+
+@dataclass
+class _Bubble:
+    prop: str
+    shown: float                  # 弹出时刻
+    swapped: float = -math.inf    # 最近一次换道具
+    closing: float | None = None  # 开始淡出的时刻
 
 
 @dataclass(frozen=True)
@@ -128,6 +163,14 @@ class WorkMotion:
         self._success_at = -math.inf
         self._failure_at = -math.inf
         self._thinking_success = False
+        # 打字节奏单独一个随机序列：不打乱歪头、成功、哈欠的序列
+        self._key_rng = random.Random(seed)
+        self._kinds: dict[tuple[str, str], str] = {}
+        self._typing_until: dict[str, float] = {}  # 会话 -> 至少打到什么时候
+        self._keys: list[tuple[float, float, float]] = []  # (抬起开始, 按下开始, 结束)
+        self._key_end = -math.inf
+        self._bubble: _Bubble | None = None
+        self._last_prop_end = -math.inf
 
     @property
     def sessions(self) -> frozenset[str]:
@@ -160,7 +203,93 @@ class WorkMotion:
         self._last = now
         if self._short is not None and now >= self._short.end:
             self._short = None
+        self._update_bubble(now)  # 事件和采样都先走这里：残留气泡不能拖到下一个事件
         return now
+
+    # ---- 打字与道具气泡 ----
+    def _current_prop(self) -> str | None:
+        """在跑的道具类工具里最晚开始的那个；授权挂起的会话不算。"""
+        found = [(at, PROP_OF_KIND[self._kinds[key]]) for key, at in self._tools.items()
+                 if key[0] not in self._waiting and self._kinds.get(key) in PROP_OF_KIND]
+        return max(found)[1] if found else None
+
+    def _update_bubble(self, now: float) -> None:
+        """按时间推进气泡：换成最晚开始的道具、到时开始淡出、淡出完移除。"""
+        bubble = self._bubble
+        if bubble is None:
+            return
+        if bubble.closing is None:
+            current = self._current_prop()
+            if current is None:
+                close_at = max(bubble.shown + PROP_MIN_SHOW, self._last_prop_end + PROP_LINGER)
+                if now >= close_at:
+                    bubble.closing = close_at
+            elif current != bubble.prop:
+                bubble.prop, bubble.swapped = current, now
+        if bubble.closing is not None and now >= bubble.closing + PROP_FADE:
+            self._bubble = None
+
+    def _show_prop(self, prop: str, now: float) -> None:
+        bubble = self._bubble
+        if bubble is None or bubble.closing is not None:
+            self._bubble = _Bubble(prop, now)
+        elif bubble.prop != prop:
+            bubble.prop, bubble.swapped = prop, now
+
+    def _close_bubble(self, now: float) -> None:
+        if self._bubble is not None and self._bubble.closing is None:
+            self._bubble.closing = now
+
+    def _start_tool(self, key: tuple[str, str], kind: str, now: float) -> None:
+        """道具类工具立即出气泡；改文件类工具开始打字。"""
+        self._kinds[key] = kind
+        session = key[0]
+        if session in self._waiting:
+            return
+        if kind in PROP_OF_KIND:
+            self._show_prop(PROP_OF_KIND[kind], now)
+        elif kind in TYPING_KINDS:
+            if now >= max(self._typing_until.values(), default=-math.inf):
+                self._keys, self._key_end = [], now
+            until = now + self._key_rng.uniform(*TYPING_MIN)
+            self._typing_until[session] = max(self._typing_until.get(session, -math.inf), until)
+            if self._current_prop() is None:
+                self._close_bubble(now)  # 开始打字：残留气泡立刻收起
+
+    def _typing_now(self, now: float) -> bool:
+        return (any(now < until and session not in self._waiting
+                    for session, until in self._typing_until.items())
+                or any(self._kinds.get(key) in TYPING_KINDS and key[0] not in self._waiting
+                       for key in self._tools))
+
+    def _finger_up(self, now: float) -> bool:
+        """按预排的按键时刻判断这一刻手指是否抬起。"""
+        if now - self._key_end > KEY_CATCH_UP:
+            self._keys, self._key_end = [], now
+        while self._key_end <= now:
+            start = self._key_end
+            period = self._key_rng.uniform(*KEY_PERIOD)
+            up = period * self._key_rng.uniform(*KEY_UP_SHARE)
+            self._keys = [*self._keys[-2:], (start, start + up, start + period)]
+            self._key_end = start + period
+            if self._key_rng.random() < KEY_PAUSE_CHANCE:
+                self._key_end += self._key_rng.uniform(*KEY_PAUSE)
+        return any(start <= now < down for start, down, _ in self._keys)
+
+    def _bubble_fields(self, now: float, floating: bool) -> dict:
+        bubble = self._bubble
+        age = now - bubble.shown
+        scale = 1.0
+        if age < PROP_POP:
+            u = age / PROP_POP
+            scale = PROP_POP_FROM + (1 - PROP_POP_FROM) * (1 - (1 - u) ** 3)
+        alpha = 1.0 if bubble.closing is None else max(0.0, 1 - (now - bubble.closing) / PROP_FADE)
+        hop = 0.0
+        if 0 <= now - bubble.swapped < PROP_HOP:
+            hop = PROP_HOP_HEIGHT * math.sin(math.pi * (now - bubble.swapped) / PROP_HOP)
+        if floating:
+            hop += PROP_FLOAT_AMP * math.sin(2 * math.pi * age / PROP_FLOAT_PERIOD)
+        return dict(prop=bubble.prop, prop_age=age, prop_scale=scale, prop_alpha=alpha, prop_hop=hop)
 
     def _cancel_short(self, now: float) -> None:
         if self._short is not None:
@@ -209,12 +338,17 @@ class WorkMotion:
         else:
             self._waiting.discard(session)
         mine = [key for key in self._tools if key[0] == session]
+        has_prop = any(self._kinds.get(key) in PROP_OF_KIND for key in mine)
         if waiting:
+            if has_prop and self._current_prop() is None:
+                self._close_bubble(now)  # 等授权时不出气泡
             if running and not self._running():
                 self._linger(now)
         elif mine:
             for key in mine:
                 self._tools[key] = now
+            if has_prop and (prop := self._current_prop()):
+                self._show_prop(prop, now)
             self._linger(now)
 
     def drop_latest(self, session: str) -> None:
@@ -243,6 +377,11 @@ class WorkMotion:
         running = bool(self._running())
         for key in keys:
             del self._tools[key]
+            kind = self._kinds.pop(key, None)
+            if kind in PROP_OF_KIND:
+                self._last_prop_end = now
+            elif kind in TYPING_KINDS:
+                self._typing_until.pop(key[0], None)  # 否决、中断：手停下
         if running and not self._running():
             self._linger(now)
 
@@ -252,8 +391,11 @@ class WorkMotion:
         self._short_ready_at = self._short.end + self._short_gap
 
     def event(self, kind: str, *, session: str = "", tool_id: str = "",
-              provider: str = "claude_code") -> str | None:
-        """登记一个 hook 事件；返回这次因它立即开始的短动作名（没有就是 None）。"""
+              provider: str = "claude_code", tool: str = "") -> str | None:
+        """登记一个 hook 事件；返回这次因它立即开始的短动作名（没有就是 None）。
+
+        tool 是 hook 给的工具类别，只在 PreToolUse 时记下；道具和打字只看它。
+        """
         if provider != "claude_code" or kind not in (*_TOOL_EVENTS, "Stop"):
             return None
         now = self._advance()
@@ -263,7 +405,11 @@ class WorkMotion:
             had_tools = bool(self._running())
             self._sessions.remove(session)
             self._waiting.discard(session)
-            self._tools = {key: at for key, at in self._tools.items() if key[0] != session}
+            for key in [key for key in self._tools if key[0] == session]:
+                del self._tools[key]
+                if self._kinds.pop(key, None) in PROP_OF_KIND:
+                    self._last_prop_end = now
+            self._typing_until.pop(session, None)
             if had_tools and not self._running():
                 self._focus_until = now
                 self._set_focus(False, now)
@@ -273,6 +419,7 @@ class WorkMotion:
                     self._focus_until = now
                     self._set_focus(False, now)
                 self._cancel_short(now)
+                self._close_bubble(now)
             return None
 
         key = (session, tool_id)
@@ -281,10 +428,13 @@ class WorkMotion:
                 return None
             self._sessions.add(session)
             self._tools[key] = now
+            self._start_tool(key, tool or "other", now)
         else:
             started = self._tools.pop(key, None)
             if started is None:
                 return None
+            if self._kinds.pop(key, None) in PROP_OF_KIND:
+                self._last_prop_end = now
         self._linger(now)
         if kind == "PreToolUse" or self._quiet or self._interacting:
             return None
@@ -372,6 +522,17 @@ class WorkMotion:
                     head_y += YAWN_LIFT * k
                     stretch = YAWN_STRETCH * k
                     face = Face(base="yawn")
-        return Motion(focus=focus, thinking=thinking, short=short.name if short else None,
+        name = short.name if short else None
+        keying = self._typing_now(now)
+        finger_up = keying and self._finger_up(now)
+        if name in _NO_TYPING:
+            keying = finger_up = False
+        prop = {}
+        if self._bubble is not None:
+            dots = 0  # 有道具时不叠三点（已定 ③）
+            if name not in _NO_PROP:
+                prop = self._bubble_fields(now, thinking)
+        return Motion(focus=focus, thinking=thinking, short=name,
                       head_y=head_y, head_roll=roll, ahoge=ahoge, body_stretch=stretch,
-                      eye_scale=eyes, eye_drop=eye_drop, face=face, dots=dots)
+                      eye_scale=eyes, eye_drop=eye_drop, face=face, dots=dots,
+                      typing=finger_up, keying=keying, **prop)

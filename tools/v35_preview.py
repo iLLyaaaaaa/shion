@@ -4,17 +4,16 @@ r"""3.5 S1：打字 + 道具气泡的 GIF 原型和几何自检。
 输出到 build/v35-s1/：typing.gif、props-left.gif、props-right.gif、long-tool.gif、mixed.gif，
 以及 checks-bubble.json 和汇总的 checks.log。只消费脚本里的合成 Claude Code 事件。
 
-``PropTyping`` 是 S2 要搬进 shion/work_motion.py 的调度原型；参数在 tools/v35_params.py。
+调度、参数和气泡几何都来自正式模块（shion/work_motion.py、shion/work_overlay.py），
+抬手帧走正式渲染器的 Settings.typing_up；气泡这里用 Pillow 画。
 """
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass, field
 import json
 import math
 import os
 from pathlib import Path
-import random
 import sys
 
 import numpy as np
@@ -27,12 +26,12 @@ if str(ROOT) not in sys.path:
 from hooks.shion_hook import TOOL_KIND
 from shion.pet_window import MARGIN_BOTTOM, MARGIN_TOP, MARGIN_X
 from shion.v3_display import V2_FOOT_GAP_RATIO, logical_scale
-from shion.work_motion import THINK_AFTER, Motion, WorkMotion
-from tools import v35_params as P
+from shion import work_motion as W, work_overlay as O
+from shion.work_motion import Motion, WorkMotion
+from shion.work_overlay import circles
 from tools.make_media import SCALE, media_application
 from tools.work_motion_preview import (FAIL, FIGURE_HEIGHT, FPS, POST, PRE, Hook, Preview, PreviewClock,
                                        frame_times, tool, write_gif)
-from v3proto.render import Renderer, Texture
 
 OUTPUT = ROOT / "build" / "v35-s1"
 VIEWPORT = (360 * SCALE, 320 * SCALE)       # 比 work_motion_preview 高 10，给抬高的气泡留位置
@@ -43,151 +42,14 @@ SCREEN = (0, 0, 1920, 1040)                  # 自检用的可用区（x, y, w, 
 FLOWER_MARGIN = 2.0                          # 基准单位；260 高时约 2 像素，预览画布里 4 像素
 # 先触发成功冷却，片段里不出点头；结束得晚一些，开头仍在专注里，不会先歪头
 WARMUP = tool(-18.0, -2.0, "Bash", "warmup")
-
-
-# ---- 调度原型 -----------------------------------------------------------------------------
-@dataclass
-class Bubble:
-    prop: str | None              # None = 三点
-    shown: float                  # 弹出时刻
-    swapped: float = -math.inf    # 最近一次换道具
-    closing: float | None = None  # 开始淡出的时刻
-
-
-@dataclass(frozen=True)
-class Overlay:
-    typing_up: bool = False
-    prop: str | None = None
-    dots: int = 0
-    scale: float = 1.0            # 弹出缩放
-    alpha: float = 1.0            # 淡出
-    hop: float = 0.0              # 道具相对气泡的上移（基准单位）
-    floating: bool = False
-
-    @property
-    def visible(self) -> bool:
-        return (self.prop is not None or self.dots > 0) and self.alpha > 0
-
-
-@dataclass
-class PropTyping:
-    """①②：道具立即出现 / 最短停留 / 续接 / 直接换；改文件至少打 TYPING_MIN，节奏预排。"""
-    seed: int = 0
-    running: dict = field(default_factory=dict)     # tool_id -> (类别, 开始时刻)
-    last_prop_end: float = -math.inf
-    bubble: Bubble | None = None
-    typing_until: float = -math.inf
-    keys: list = field(default_factory=list)        # [(抬起开始, 按下开始, 结束)]
-
-    def __post_init__(self):
-        self.rng = random.Random(self.seed)
-        self._key_end = -math.inf
-
-    def _prop_running(self):
-        props = [(start, P.PROP_OF_KIND[kind]) for kind, start in self.running.values() if kind in P.PROP_OF_KIND]
-        return max(props)[1] if props else None
-
-    def _update(self, now: float) -> None:
-        """按时间推进气泡：换成最晚开始的道具、到时开始淡出、淡出完移除。事件和采样都先走这里。"""
-        current = self._prop_running()
-        b = self.bubble
-        if b is not None and b.prop is not None and b.closing is None:
-            if current is not None and current != b.prop:
-                b.prop, b.swapped = current, now
-            if current is None:
-                close_at = max(b.shown + P.PROP_MIN_SHOW, self.last_prop_end + P.PROP_LINGER)
-                if now >= close_at:
-                    b.closing = close_at
-        if b is not None and b.closing is not None and now >= b.closing + P.PROP_FADE:
-            self.bubble = None
-
-    def event(self, kind: str, tool_id: str, name: str, now: float) -> None:
-        self._update(now)
-        category = TOOL_KIND.get(name, "other")
-        if kind == PRE:
-            self.running[tool_id] = (category, now)
-            if category in P.PROP_OF_KIND:
-                self._show(P.PROP_OF_KIND[category], now)
-            elif category in P.TYPING_KINDS:
-                if now >= self.typing_until:
-                    self._schedule_keys(now)
-                self.typing_until = max(self.typing_until, now + self.rng.uniform(*P.TYPING_MIN))
-                if self._prop_running() is None and self.bubble and self.bubble.prop and self.bubble.closing is None:
-                    self.bubble.closing = now                # 开始打字：残留气泡立刻收起
-        elif kind in (POST, FAIL):
-            category, _ = self.running.pop(tool_id, (None, now))
-            if category in P.PROP_OF_KIND:
-                self.last_prop_end = now
-
-    def _show(self, prop: str, now: float) -> None:
-        b = self.bubble
-        if b is None or b.closing is not None or b.prop is None:
-            self.bubble = Bubble(prop, now)
-        elif b.prop != prop:
-            b.prop, b.swapped = prop, now
-
-    def _schedule_keys(self, start: float) -> None:
-        self.keys = []
-        self._key_end = start
-
-    def _typing_up(self, now: float) -> bool:
-        if now >= self.typing_until and not any(k in P.TYPING_KINDS for k, _ in self.running.values()):
-            return False
-        while self._key_end <= now:
-            t = self._key_end
-            period = self.rng.uniform(*P.KEY_PERIOD)
-            up = period * self.rng.uniform(*P.KEY_UP_SHARE)
-            self.keys.append((t, t + up, t + period))
-            self._key_end = t + period
-            if self.rng.random() < P.KEY_PAUSE_CHANCE:
-                self._key_end += self.rng.uniform(*P.KEY_PAUSE)
-        return any(a <= now < b for a, b, _ in self.keys[-3:])
-
-    def sample(self, now: float, motion: Motion) -> Overlay:
-        typing_up = self._typing_up(now)
-        self._update(now)
-        b = self.bubble
-        if motion.short in ("yawn", "failure"):
-            return Overlay(typing_up=False)
-        if b is None or b.prop is None:
-            return Overlay(typing_up=typing_up, dots=motion.dots)
-        age = now - b.shown
-        scale = 1.0
-        if age < P.PROP_POP:
-            u = age / P.PROP_POP
-            scale = P.PROP_POP_FROM + (1 - P.PROP_POP_FROM) * (1 - (1 - u) ** 3)
-        alpha = 1.0 if b.closing is None else max(0.0, 1 - (now - b.closing) / P.PROP_FADE)
-        hop = 0.0
-        if 0 <= now - b.swapped < P.PROP_HOP:
-            hop = P.PROP_HOP_HEIGHT * math.sin(math.pi * (now - b.swapped) / P.PROP_HOP)
-        floating = motion.thinking
-        if floating:
-            hop += P.PROP_FLOAT_AMP * math.sin(2 * math.pi * (now - b.shown) / P.PROP_FLOAT_PERIOD)
-        return Overlay(typing_up=typing_up, prop=b.prop, scale=scale, alpha=alpha, hop=hop, floating=floating)
+PARAMS = {W: ("PROP_MIN_SHOW", "PROP_LINGER", "TYPING_MIN", "KEY_PERIOD", "KEY_UP_SHARE", "KEY_PAUSE_CHANCE",
+              "KEY_PAUSE", "PROP_POP", "PROP_POP_FROM", "PROP_FADE", "PROP_HOP", "PROP_HOP_HEIGHT",
+              "PROP_FLOAT_PERIOD", "PROP_FLOAT_AMP", "TYPING_KINDS", "PROP_OF_KIND"),
+          O: ("BUBBLE_R", "PROP_SIZE", "BUBBLE_FAR", "BUBBLE_FLOWER", "BUBBLE_FLOWER_LOW", "TAIL_FROM", "TAIL",
+              "BUBBLE_FILL", "BUBBLE_LINE", "BUBBLE_LINE_WIDTH", "DOT_COLOR", "DOT_R", "DOT_STEP")}
 
 
 # ---- 几何 -------------------------------------------------------------------------------
-def placement(side: str, low: bool = False):
-    """(圆心, 头侧点, 方向)。方向 +1：基准 x 朝右；side == "left" 时气泡在头左。"""
-    if side == "left":
-        center = P.BUBBLE_FAR
-    else:
-        center = P.BUBBLE_FLOWER_LOW if low else P.BUBBLE_FLOWER
-    return center, P.TAIL_FROM[center], (-1 if side == "left" else 1)
-
-
-def circles(side: str, low: bool = False, scale: float = 1.0):
-    """[(cx, cy, r)]，基准单位，相对头顶中心；第一个是大气泡。弹出缩放以大气泡圆心为中心。"""
-    (ax, ay), (hx, hy), d = placement(side, low)
-    out = [(d * ax, ay, P.BUBBLE_R * scale)]
-    vx, vy = hx - ax, hy - ay
-    length = math.hypot(vx, vy)
-    for radius, gap in P.TAIL:
-        dist = (P.BUBBLE_R + gap + radius) * scale
-        out.append((d * (ax + vx / length * dist), ay + vy / length * dist, radius * scale))
-    return out
-
-
 def flower_points(rig):
     p = rig.parts["flower"]
     alpha = np.asarray(rig.images["flower"])[..., 3]
@@ -257,20 +119,14 @@ def sweep(renderer, points, base_pose):
 
 # ---- 画面 -------------------------------------------------------------------------------
 class V35Preview(Preview):
-    def __init__(self, side: str, seed: int, overlays: list[Overlay], captions: list[str] | None = None):
+    def __init__(self, side: str, seed: int, motions: list[Motion], captions: list[str] | None = None):
         super().__init__(side, seed, viewport=VIEWPORT, foot=FOOT)
         self.side = side
-        self.overlays = overlays
+        self.motions = motions
         self.captions = captions
-        part = self.rig.parts["arms_hold"]
-        hold = self.rig.data["hold"]["typing_up"]
-        with Image.open(self.rig.path.parent / hold["file"]) as im:
-            up = im.convert("RGBA")
-        self.up_renderer = Renderer(self.rig, self.renderer.scale)
-        self.up_renderer.textures["arms_hold"] = Texture(up, (part["x"], part["y"]), self.renderer.scale, 2)
         self.props = {}
-        for name in P.PROP_OF_KIND.values():
-            with Image.open(ROOT / "assets" / "sprites" / "v3" / "props" / f"{name}.png") as im:
+        for name in W.PROP_OF_KIND.values():
+            with Image.open(O.prop_path(name)) as im:
                 self.props[name] = im.convert("RGBA")
         self.points = flower_points(self.rig)
         self.head = (FOOT[0], FOOT[1] - FIGURE_HEIGHT * SCALE)
@@ -279,22 +135,24 @@ class V35Preview(Preview):
         self.checks = {"frames": 0, "bubble_frames": 0, "flower_hits": 0, "min_clearance": math.inf,
                        "outside_view": 0, "typing_up_frames": 0}
 
-    def renderer_for(self, index):
-        up = self.overlays[index].typing_up
-        self.checks["typing_up_frames"] += up
-        return self.up_renderer if up else self.renderer
+    def frame(self, index, motion, event):
+        self.settings.typing_up = motion.typing
+        self.checks["typing_up_frames"] += motion.typing
+        return super().frame(index, motion, event)
 
     def view_xy(self, bx, by):
         return self.head[0] + bx * SCALE, self.head[1] + by * SCALE
 
     def decorate(self, view, index, motion):
-        o = self.overlays[index]
+        o = self.motions[index]
         self.checks["frames"] += 1
         if self.captions:
             ImageDraw.Draw(view).text((8 * SCALE, 6 * SCALE), self.captions[index], font=self.small, fill="#594550")
-        if not o.visible:
+        if not (o.prop or o.dots) or (o.prop and o.prop_alpha <= 0):
             return
-        shapes = circles(self.side, False, o.scale)
+        pop = o.prop_scale if o.prop else 1.0
+        alpha = o.prop_alpha if o.prop else 1.0
+        shapes = circles(self.side, False, pop)
         self.checks["bubble_frames"] += 1
         gap = clearance(shapes, flower_base(self.renderer, self.points, self.pose))
         self.checks["min_clearance"] = min(self.checks["min_clearance"], gap)
@@ -306,24 +164,24 @@ class V35Preview(Preview):
             rr = r * SCALE
             if x - rr < 0 or y - rr < 0 or x + rr > view.width or y + rr > view.height:
                 self.checks["outside_view"] += 1
-            draw.ellipse((x - rr, y - rr, x + rr, y + rr), fill=P.BUBBLE_FILL, outline=P.BUBBLE_LINE,
-                         width=round(P.BUBBLE_LINE_WIDTH * SCALE))
+            draw.ellipse((x - rr, y - rr, x + rr, y + rr), fill=O.BUBBLE_FILL, outline=O.BUBBLE_LINE,
+                         width=round(O.BUBBLE_LINE_WIDTH * SCALE))
         cx, cy, _ = shapes[0]
         x, y = self.view_xy(cx, cy)
         if o.prop:
             image = self.props[o.prop]
-            long_edge = P.PROP_SIZE * SCALE * o.scale
+            long_edge = O.PROP_SIZE * SCALE * pop
             k = long_edge / max(image.size)
             pic = image.resize((max(1, round(image.width * k)), max(1, round(image.height * k))),
                                Image.Resampling.LANCZOS)
-            layer.alpha_composite(pic, (round(x - pic.width / 2), round(y - o.hop * SCALE - pic.height / 2)))
+            layer.alpha_composite(pic, (round(x - pic.width / 2), round(y - o.prop_hop * SCALE - pic.height / 2)))
         else:
             for i in range(o.dots):
-                dx = (i - 1) * P.DOT_STEP * SCALE
-                r = P.DOT_R * SCALE
-                draw.ellipse((x + dx - r, y - r, x + dx + r, y + r), fill=P.DOT_COLOR)
-        if o.alpha < 1:
-            a = np.asarray(layer.getchannel("A"), np.float32) * o.alpha
+                dx = (i - 1) * O.DOT_STEP * SCALE
+                r = O.DOT_R * SCALE
+                draw.ellipse((x + dx - r, y - r, x + dx + r, y + r), fill=O.DOT_COLOR)
+        if alpha < 1:
+            a = np.asarray(layer.getchannel("A"), np.float32) * alpha
             layer.putalpha(Image.fromarray(a.astype(np.uint8)))
         view.alpha_composite(layer)
 
@@ -333,24 +191,21 @@ def simulate(events, times, seed, *, start=None):
     events = sorted(events, key=lambda e: e.at)
     clock = PreviewClock(min(0.0, events[0].at) if start is None else start)
     motion = WorkMotion(clock, seed=seed)
-    props = PropTyping(seed)
     pending = iter(events)
     event = next(pending, None)
     out = []
     for time in times:
         while event is not None and event.at <= time:
             clock.now = event.at
-            motion.event(event.kind, tool_id=event.tool_id)
-            props.event(event.kind, event.tool_id, event.tool, event.at)
+            motion.event(event.kind, tool_id=event.tool_id, tool=TOOL_KIND.get(event.tool, "other"))
             event = next(pending, None)
         clock.now = time
-        m = motion.sample()
-        out.append((m, props.sample(time, m)))
+        out.append(motion.sample())
     return out
 
 
 def clip(name: str, seed: int):
-    """[(Motion, Overlay)], 侧, 字幕。"""
+    """[Motion], 侧, 字幕。"""
     match name:
         case "typing":
             events = (*WARMUP, *tool(0.0, 0.9, "Edit", "e1"), *tool(1.0, 1.8, "Edit", "e2"),
@@ -377,8 +232,8 @@ def clip(name: str, seed: int):
 def summary(samples):
     """片段里每段状态的起止（给日志看节奏）。"""
     rows, last = [], None
-    for i, (m, o) in enumerate(samples):
-        state = (o.prop or ("dots" if o.dots else "-"), "closing" if o.alpha < 1 else "", m.short or "",
+    for i, m in enumerate(samples):
+        state = (m.prop or ("dots" if m.dots else "-"), "closing" if m.prop and m.prop_alpha < 1 else "", m.short or "",
                  "think" if m.thinking else "")
         if state != last:
             rows.append(f"{i / FPS:5.2f}s {' '.join(s for s in state if s)}")
@@ -453,8 +308,8 @@ def main(argv=None) -> int:
     for name in [] if args.geometry_only else (args.clips or CLIPS):
         samples, side, captions = clip(name, args.seed)
         print(f"正在渲染 {name}（{len(samples)} 帧，side={side}）", flush=True)
-        preview = V35Preview(side, args.seed, [o for _, o in samples], captions)
-        frames = [preview.frame(i, m, "") for i, (m, _) in enumerate(samples)]
+        preview = V35Preview(side, args.seed, samples, captions)
+        frames = [preview.frame(i, m, "") for i, m in enumerate(samples)]
         size = write_gif(OUTPUT / f"{name}.gif", frames)
         c = preview.checks
         c["min_clearance"] = round(c["min_clearance"], 2) if c["bubble_frames"] else None
@@ -469,12 +324,13 @@ def main(argv=None) -> int:
         del frames, preview
     if "sweep" not in report:
         from shion.v3_display import state_pose
-        preview = V35Preview("right", args.seed, [Overlay()])
+        preview = V35Preview("right", args.seed, [Motion()])
         report["sweep"] = sweep(preview.renderer, preview.points,
                                 state_pose("working").apply(preview.animator.advance(0.0)))
     report["screen"] = screen_check()
+    params = {name: getattr(module, name) for module, names in PARAMS.items() for name in names}
     report["params"] = {k: ({str(a): b for a, b in v.items()} if isinstance(v, dict) else v)
-                        for k, v in vars(P).items() if k.isupper()}
+                        for k, v in params.items()}
     path.write_text(json.dumps(report, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
     write_log(report)
     print((OUTPUT / "checks.log").read_text(encoding="utf-8"))

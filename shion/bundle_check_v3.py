@@ -133,6 +133,22 @@ def run_checks() -> dict:
     finally:
         right.close()
 
+    # 5. 打字抬手帧和四个道具气泡：素材在包里能读出来、画得出来
+    from shion.work_motion import PROP_OF_KIND
+    for name in ("typing-up", *(f"prop-{prop}" for prop in PROP_OF_KIND.values())):
+        working = app.SnapshotScene("working", 200, side="left")
+        try:
+            app.apply_snapshot_work_motion(working, name)
+            require(_array(working.render()).size > 0, f"work-{name}-render")
+            if name == "typing-up":
+                require(working.win._v3_renderer.typing_up_texture is not None, "work-typing-frame")
+            else:
+                bubble = working.win._work_dots
+                require(bubble is not None and bubble.prop == name[5:] and not bubble.pixmap(bubble.prop).isNull(),
+                        f"work-{name}-image")
+        finally:
+            working.close()
+
     report["opened_assets"] = sorted(opened)
     report["opened_count"] = len(opened)
     report["scipy_modules"] = sorted(m for m in sys.modules if m == "scipy" or m.startswith("scipy."))

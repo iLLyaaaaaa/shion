@@ -40,6 +40,7 @@ class Settings:
     lift: bool = True
     tickle: bool = True
     arms: str = "default"  # "hold"：抱电脑整块（arms_hold）代替两条手臂
+    typing_up: bool = False  # 抱电脑时换成手指抬起那一帧（arms_hold_up）
 
 
 @dataclass

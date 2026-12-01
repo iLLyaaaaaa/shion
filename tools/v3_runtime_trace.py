@@ -77,6 +77,8 @@ def run_everything() -> dict:
         for gesture in app.GESTURES:
             app.render_snapshot(state="idle", gesture=gesture, at=0.4, height=200, side=side)
             ran["gestures"] += 1
+        for scene in ("typing-up", *app.WORK_TOOL_SNAPSHOTS):  # 打字抬手帧和四个道具
+            app.render_snapshot(work_motion=scene, height=200, side=side)
     return ran
 
 

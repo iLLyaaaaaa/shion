@@ -4,6 +4,19 @@
 
 ## 当前状态总览
 
+### 2026-12-01 3.5 S2：运行接入（未推送、未打包，待用户真机看开发版）
+
+- 分支 `feature/v35`。打字和气泡搬进正式模块：参数和 `PropTyping` 进 `shion/work_motion.py`，气泡几何和小窗在 `shion/work_overlay.py`（`ThinkingDots` → `WorkBubble`，窗口属性名仍叫 `_work_dots`）；`tools/v35_params.py` 已删，`tools/v35_preview.py` 改为引用正式模块。搬家后 5 张 GIF 与搬之前逐帧解码比较：帧数、每帧时长、像素全部一致（`build/v35-s2/gif-compare.log`），抬手帧走的是正式渲染器。之后按用户要求把三点放大 1.7 倍（`DOT_R` 3.4、`DOT_STEP` 18.7），只重渲了 `long-tool.gif`。
+- 打字节奏用单独的随机序列，原有歪头 / 成功 / 哈欠的序列不变；原有 work_motion 测试原样通过。原型之外补的规则：等授权时收起道具气泡、授权后弹回；否决 / 中断的改文件工具立即停手；全部 Stop 时气泡淡出；超过 1 秒没采样就从现在重排按键。
+- 渲染：`Settings.typing_up`（没有扩 `arms`，免得每处 `arms == "hold"` 的判断都要改）；抬手图第一次打字才读，两侧共用；`rest_cache` 和 `draw_key` 的键带这个标志。controller 只用 `parse_working` 取工具类别，不碰内容。
+- 花饰规则：花饰一侧默认抬到花饰上方，默认位置高过屏幕可用区顶边时换到外侧低位。
+- 打包：`V3_PNG_DIRS` 加了 `props`（原来会漏掉四张道具图）；`arms_hold_up.png` 在 `slices/`，本来就在清单里。取证脚本和冻结自检（`--self-check-v3`，`bundle_smoke` 要求对应检查项）都会走到打字和四个道具。源码下自检通过；**还没打包验证**。
+- 截图：`--work-motion` 新增 `typing-up`、`prop-book/magnifier/terminal/telescope`、`prop-top`、`think-prop`，新增 `--snapshot-bg white|dark`；两种底色 × 两侧 × 8 场景在 `build/v35-s2/snap/`。
+- **待定**：纯白底上现有描边偏淡，两个小泡泡几乎看不见。备选对比 `build/v35-s2/outline-options-white.png` / `-dark.png`（A 描边加深 `#C2A395`；B 原描边 + 淡阴影），正式代码还没改，等用户选。
+- 测试：新增 `tests/test_work_overlay.py`，另三个 work_motion 测试文件加了用例；这四个文件 150 条中 149 条通过，1 条是新用例里写错了方法名，改后新增的运行接入用例 `6 passed`。相关旧测试（含打包清单取证）`812 passed, 3 skipped in 1335.66s`（`build/v35-s2/pytest.log`）。没跑全量。
+- 踩坑：`pytest --basetemp` 的父目录要先建好（`build/pytest-tmp/v35-s2/`）。气泡年龄每帧都在变，窗口判断“在动”时要把气泡字段排除掉，否则气泡停着也一直快帧。
+- 下一步：用户在开发版上看一眼（先从托盘退出打包版诗音，单实例锁是同一个），并选描边方案；之后 S3（spec / README、版本号、reviewer、全量测试、打包、内存帧率实测）。
+
 ### 2026-12-01 3.5 S1：素材和 GIF 原型（只动 tools/ 和 assets/，未推送，等用户看 GIF）
 
 - 分支 `feature/v35`。没改 `shion/`、`hooks/`、`v3proto/`、`tests/`。
