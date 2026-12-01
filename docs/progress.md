@@ -17,6 +17,7 @@
 - 测试：`test_v3_hold` / `test_v3_slice` / `test_work_motion_render` / `test_v3_proto` / `test_v3_mirror` / `test_v3_state_pose`：`116 passed in 75.23s`（`build/v35-s1/pytest.log`）。没跑全量，没加测试。
 - GIF：`build/v35-s1/typing.gif`、`props-left.gif`、`props-right.gif`、`long-tool.gif`、`mixed.gif`；另有 `arms-compare.png`、`arms-flicker.gif`、`props-preview.png`（白 / 深 / 发色底）。
 - 踩坑：调度原型最初只在采样时收起气泡，预热工具的残留气泡会被拖到下一个事件——收起逻辑要在事件和采样两处都先跑（S2 同样注意）。预热结束太早时片段开头会先歪头，GIF 里预热改到 −2 秒结束。`pytest --basetemp` 的父目录 `build/pytest-tmp` 不存在时所有用例 setup 报错，先建目录。
+- 用户看 GIF 后反馈“打字节奏慢一点”：`KEY_PERIOD` 从 0.125～0.167 秒（约 6～8 次/秒）改成 0.18～0.25 秒（约 4～5.5 次/秒），其他参数不变；重渲了 `typing.gif`、`mixed.gif`，自检照旧通过。
 - 下一步：用户看 GIF，按反馈改参数或素材；满意后进 S2（运行接入）。连续跑命令时气泡反复弹的问题也看 GIF 再定。
 
 ### 2026-12-01 3.5 S0：工具时长探针（只加探针和报告，未推送）
