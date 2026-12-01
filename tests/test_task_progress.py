@@ -150,16 +150,28 @@ def test_plan_done_start_wrap_and_out_of_range():
     assert [m for m, _ in current.plan_items] == ["pending", "done", "pending", "current"]
     board.note_plan("s", {"src": "plan", "start": 7})
     assert chip(board).name == "步骤4"
-    board.note_plan("s", {"src": "plan", "wrap": True})
+    board.note_plan("s", {"src": "plan", "done": [1, 3]})
+    board.note_plan("s", {"src": "plan", "wrap": True})  # 只剩进行中的最后一步：收尾时勾完
     assert chip(board).progress == "4/4"
     board.note_plan("s", {"src": "plan", "advance": True})  # 没有没完成的项：忽略
     assert chip(board).progress == "4/4"
 
 
+def test_plan_wrap_in_the_middle_keeps_the_list():
+    board = TaskBoard()
+    plan(board, ["completed", "in_progress", "pending", "pending"])
+    board.note_plan("s", {"src": "plan", "wrap": True})
+    current = chip(board)
+    assert (current.progress, current.name) == ("1/4", "步骤2")
+    assert [m for m, _ in current.plan_items] == ["done", "current", "pending", "pending"]
+    board.note_plan("s", {"src": "plan", "advance": True})  # 之后照常推进
+    assert chip(board).progress == "2/4"
+
+
 def test_plan_more_is_counted_and_finished_by_wrap():
     board = TaskBoard()
-    plan(board, ["in_progress", "pending"], more=3)
-    assert chip(board).progress == "0/5"
+    plan(board, ["completed", "in_progress"], more=3)
+    assert chip(board).progress == "1/5"
     board.note_plan("s", {"src": "plan", "wrap": True})
     assert chip(board).progress == "5/5"
 

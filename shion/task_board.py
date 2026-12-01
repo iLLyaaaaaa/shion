@@ -250,7 +250,8 @@ class TaskBoard:
                                   if task_list.items[i][2] != "completed"), None)
                 if following is not None:
                     task_list.items[following][2] = "in_progress"
-        if change.get("wrap"):
+        # wrap_up 在中途收尾（等后台任务、停下问用户）时也会调用：还有没开始的步骤就保持原样
+        if change.get("wrap") and not any(item[2] == "pending" for item in task_list.items):
             for item in task_list.items:
                 item[2] = "completed"
             task_list.more_done = True

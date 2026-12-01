@@ -27,6 +27,8 @@ She doesn't read your code, doesn't go online, and doesn't chat with the AI on y
 ### Claude Code integration
 - **Status awareness**: changes expression and speaks up when work starts, finishes, fails, or needs your confirmation
 - **Small motions while working**: while Claude Code runs tools, she bows her head to focus, shows thinking dots on long tool calls, reacts to successes and failures, tilts her head in the gaps and yawns after long stretches of work. Only Claude Code triggers these; turn them off under right-click → **Settings** → **Small motions while working**
+- **Typing and prop bubbles**: she types while Claude Code edits files, and a thought bubble with a book, magnifier, terminal or telescope appears while it reads, searches, runs commands or goes online (same switch as above)
+  <!-- TODO: typing / prop bubble GIF (3.5) -->
 - **Answer permission requests**: when Claude Code wants to run a command or edit a file, Shion shows a panel with **Allow / Deny** (you can still answer inside Claude Code; whichever comes first wins — **she never allows anything by default**)
 - **Read the request before answering**: The panel summarizes the action in plain language. For Bash and PowerShell, the full command is always visible and scrolls when needed. Recognized operations get a short summary, and a description supplied by Claude is labeled as such. Common risky operations get a red warning. **Details** shows the original tool name and the information sent by the hook.
 - **Stop / Continue**: pauses at the next tool checkpoint, shows a "Paused" label, one click to continue
@@ -139,7 +141,7 @@ She doesn't read your code, doesn't go online, and doesn't chat with the AI on y
 
 ## Install
 
-1. Download `Shion-3.4.0-win64.zip` from [Releases](../../releases)
+1. Download `Shion-3.5.0-win64.zip` from [Releases](../../releases)
 2. Extract it to a **permanent location**, e.g. `D:\Apps\Shion` (if you move it later, reconnect: for Claude Code use right-click → **AI connections** → **Claude Code** → **Connect / inspect configuration**; for Claude Desktop chat, disconnect first, then connect)
 3. Run `Shion.exe`
 4. On first launch Shion asks whether to connect to Claude Code — click **Connect**

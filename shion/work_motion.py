@@ -207,10 +207,10 @@ class WorkMotion:
 
     # ---- 打字与道具气泡 ----
     def _current_prop(self) -> str | None:
-        """在跑的道具类工具里最晚开始的那个；授权挂起的会话不算。"""
+        """在跑的道具类工具里最晚开始的那个；授权挂起的会话不算。起点相同时取后登记的。"""
         found = [(at, PROP_OF_KIND[self._kinds[key]]) for key, at in self._tools.items()
                  if key[0] not in self._waiting and self._kinds.get(key) in PROP_OF_KIND]
-        return max(found)[1] if found else None
+        return max(reversed(found), key=lambda item: item[0])[1] if found else None
 
     def _update_bubble(self, now: float) -> None:
         """按时间推进气泡：换成最晚开始的道具、到时开始淡出、淡出完移除。"""
@@ -248,12 +248,16 @@ class WorkMotion:
         if kind in PROP_OF_KIND:
             self._show_prop(PROP_OF_KIND[kind], now)
         elif kind in TYPING_KINDS:
-            if now >= max(self._typing_until.values(), default=-math.inf):
-                self._keys, self._key_end = [], now
-            until = now + self._key_rng.uniform(*TYPING_MIN)
-            self._typing_until[session] = max(self._typing_until.get(session, -math.inf), until)
+            self._hold_typing(session, now)
             if self._current_prop() is None:
                 self._close_bubble(now)  # 开始打字：残留气泡立刻收起
+
+    def _hold_typing(self, session: str, now: float) -> None:
+        """从现在起至少再打一段随机时长。"""
+        if now >= max(self._typing_until.values(), default=-math.inf):
+            self._keys, self._key_end = [], now
+        until = now + self._key_rng.uniform(*TYPING_MIN)
+        self._typing_until[session] = max(self._typing_until.get(session, -math.inf), until)
 
     def _typing_now(self, now: float) -> bool:
         return (any(now < until and session not in self._waiting
@@ -346,6 +350,8 @@ class WorkMotion:
                 self._tools[key] = now
             if has_prop and (prop := self._current_prop()):
                 self._show_prop(prop, now)
+            if any(self._kinds.get(key) in TYPING_KINDS for key in mine):
+                self._hold_typing(session, now)  # 授权后工具可能立刻结束：最短打字时间从现在算
             self._linger(now)
 
     def drop_latest(self, session: str) -> None:

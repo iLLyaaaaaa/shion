@@ -593,3 +593,30 @@ def test_stop_fades_the_bubble_and_stops_typing(motion):
     fading = sample(motion, 0.5 + PROP_FADE / 2)
     assert 0 < fading.prop_alpha < 1 and not fading.keying
     assert sample(motion, 0.5 + PROP_FADE + 0.01).prop is None
+
+
+def test_quick_edit_after_a_long_permission_wait_still_types_the_minimum(motion):
+    clock, scheduler = motion
+    tool_event(motion, 0, "PreToolUse", "e", "edit")
+    clock.now = 0.1
+    scheduler.set_waiting("session", True)
+    clock.now = 10
+    scheduler.set_waiting("session", False)
+    tool_event(motion, 10.05, "PostToolUse", "e")
+    got = frames(motion, 10.05, 10 + TYPING_MIN[0] - 0.05)
+    after_nod = [m for m in got if m.short != "success"]  # 成功点头期间手本来就停着
+    assert after_nod and all(m.keying for m in after_nod) and any(m.typing for m in after_nod)
+    assert not sample(motion, 10 + TYPING_MIN[1] + 0.01).keying
+
+
+@pytest.mark.parametrize("first, second", [("web", "bash"), ("bash", "web"), ("read", "search"),
+                                           ("search", "read")])
+def test_after_permission_the_later_prop_tool_still_wins(motion, first, second):
+    clock, scheduler = motion
+    tool_event(motion, 0, "PreToolUse", "a", first)
+    tool_event(motion, 1, "PreToolUse", "b", second)
+    clock.now = 2
+    scheduler.set_waiting("session", True)
+    clock.now = 3
+    scheduler.set_waiting("session", False)
+    assert sample(motion, 3.5).prop == PROP_OF_KIND[second]
