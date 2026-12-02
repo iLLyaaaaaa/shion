@@ -153,6 +153,7 @@ def run_entry(script, event, *, cwd=None, stdin=b"{}", env=None):
     settings = json.loads(json.dumps(hc.merge({}, sys.executable, str(script))))
     entry, = [h for group in settings["hooks"][event] for h in group["hooks"]]
     assert '"' not in hc.BOOTSTRAP and "\n" not in hc.BOOTSTRAP
+    assert chr(92) not in hc._BOOTSTRAP_SOURCE  # 源码里有反斜杠的话，拼成一行时会变样
     return subprocess.run([entry["command"], *entry["args"]], input=stdin, capture_output=True, shell=False,
                           cwd=cwd, env={**os.environ, **(env or {})}, timeout=30)
 

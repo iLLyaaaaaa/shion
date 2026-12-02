@@ -554,7 +554,7 @@ v5 可选字段 `time_speech`：`{"date": "2026-10-21", "spoken": ["time_noon"]}
 - 首次启动问候、每天第一次打开：+2
 - 每日计数按本地日期跨天清零；双击状态里可看“今天还能获得 X”
 - 新系统启用后，“做得好”只加入工作反馈队列，不再额外加好感；配置失效时保留原先 +3 的行为。摸头达到好感上限仍可交互、统计次数。
-- 存档 v5 保存 `affection_level` 和 `affection_daily`（日期、摸头/打开次数、当天已奖励的对话 id）；旧的 `snacks` 和 `affection_daily.snack` 只做兼容：读档不报错，`snacks` 原样写回，新代码不再读写；`affection.json` 里多出的 `snack` 键直接忽略，不判配置失效。迁移时当天已有摸头计入额度。重启不重置额度，跨天不自动发打开奖励，需当天真的打开。
+- 存档 v5 保存 `affection_level` 和 `affection_daily`（日期、摸头/打开次数、当天已奖励的对话 id）；旧的 `snacks` 和 `affection_daily.snack` 只做兼容：读档不报错，`snacks` 原样写回，新代码不再读写；`affection_daily.snack` 和周报每天的 `snacks` 读档后丢弃，降级回 3.5.1 时前者由顶层 `snacks` 回填、不多领好感，周报里的零食数会丢；`affection.json` 里多出的 `snack` 键直接忽略，不判配置失效。迁移时当天已有摸头计入额度。重启不重置额度，跨天不自动发打开奖励，需当天真的打开。
 
 **等级**（初始阈值，用了几天后再调）
 
