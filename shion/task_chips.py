@@ -59,8 +59,10 @@ def tooltip_html(chip, ui) -> str:
 
 
 def place_chips(body: QRect, pet_bounds: QRect, size: QSize, avail: QRect,
-                obstacles: tuple[QRect, ...], side: str) -> QRect | None:
-    """Find the closest free vertical slot on either side, preserving side priority."""
+                obstacles: tuple[QRect, ...], side: str, reserve: tuple[QRect, ...] = ()) -> QRect | None:
+    """Find the closest free vertical slot on either side, preserving side priority.
+
+    reserve：道具气泡的固定保留区。首选位置会碰到它时整列移到它外侧；外侧放不下再当普通障碍上下找。"""
     if size.width() > avail.width() or size.height() > avail.height():
         return None
     height = size.height()
@@ -68,21 +70,28 @@ def place_chips(body: QRect, pet_bounds: QRect, size: QSize, avail: QRect,
     preferred_y = body.center().y() + body.height() // 8 - height // 2
     clamp_y = lambda y: min(max_y, max(min_y, y))
     for candidate in (side, "left" if side == "right" else "right"):
-        left = (pet_bounds.left() - GAP - size.width() if candidate == "left"
+        near = (pet_bounds.left() - GAP - size.width() if candidate == "left"
                 else pet_bounds.right() + 1 + GAP)
-        if left < avail.left() or left + size.width() - 1 > avail.right():
-            continue
-        strip = QRect(left, avail.top(), size.width(), avail.height())
-        blocked = [rect.adjusted(-GAP, -GAP, GAP, GAP) for rect in obstacles]
-        blocked = [rect for rect in blocked if strip.intersects(rect)]
-        # A nearest free slot starts at the preferred position, a screen edge, or an obstacle edge.
-        ys = {clamp_y(preferred_y), min_y, max_y}
-        for rect in blocked:
-            ys.update((clamp_y(rect.top() - height), clamp_y(rect.bottom() + 1)))
-        for y in sorted(ys, key=lambda y: (abs(y - preferred_y), y)):
-            rect = QRect(left, y, size.width(), height)
-            if not any(rect.intersects(other) for other in blocked):
-                return rect
+        preferred = QRect(near, clamp_y(preferred_y), size.width(), height)
+        hit = [rect for rect in reserve if preferred.intersects(rect.adjusted(-GAP, -GAP, GAP, GAP))]
+        columns = [near]
+        if hit:
+            columns.insert(0, min(near, *(r.left() - GAP - size.width() for r in hit)) if candidate == "left"
+                           else max(near, *(r.right() + 1 + GAP for r in hit)))
+        for left in columns:
+            if left < avail.left() or left + size.width() - 1 > avail.right():
+                continue
+            strip = QRect(left, avail.top(), size.width(), avail.height())
+            blocked = [rect.adjusted(-GAP, -GAP, GAP, GAP) for rect in (*obstacles, *reserve)]
+            blocked = [rect for rect in blocked if strip.intersects(rect)]
+            # A nearest free slot starts at the preferred position, a screen edge, or an obstacle edge.
+            ys = {clamp_y(preferred_y), min_y, max_y}
+            for rect in blocked:
+                ys.update((clamp_y(rect.top() - height), clamp_y(rect.bottom() + 1)))
+            for y in sorted(ys, key=lambda y: (abs(y - preferred_y), y)):
+                rect = QRect(left, y, size.width(), height)
+                if not any(rect.intersects(other) for other in blocked):
+                    return rect
     return None
 
 
@@ -157,7 +166,7 @@ class TaskChips(QWidget):
         self.expanded = False
         self._offset = 0
 
-    def _layout(self, avail, body, pet_bounds, obstacles):
+    def _layout(self, avail, body, pet_bounds, obstacles, reserve=()):
         view = self.view
         for limit in range(min(7, len(view.all_chips)), 0, -1) if self.expanded else (len(view.visible_chips),):
             if self.expanded:
@@ -168,7 +177,7 @@ class TaskChips(QWidget):
             count = len(chips) + bool(view.overflow_count) + view.show_clear_done
             extra = USAGE_ROW * sum(bool(chip.usage_text) for chip in chips)
             size = QSize(WIDTH, count * (ROW + SPACING) - SPACING + extra)
-            rect = place_chips(body, pet_bounds, size, avail, obstacles, self._side)
+            rect = place_chips(body, pet_bounds, size, avail, obstacles, self._side, reserve)
             if rect is not None:
                 self._limit = limit
                 if self.expanded:
@@ -193,7 +202,8 @@ class TaskChips(QWidget):
         bounds = pet.resting_sprite_bounds()
         obstacles = tuple(self._obstacle_bounds(widget, body, avail) for widget in self._obstacles
                           if widget.isVisible())
-        rect, chips = self._layout(avail, body, bounds, obstacles)
+        reserve = getattr(pet, "work_bubble_reserve", tuple)()
+        rect, chips = self._layout(avail, body, bounds, obstacles, reserve)
         if rect is None or rect.intersects(pet.visible_sprite_bounds()):
             self.withdraw()
             return

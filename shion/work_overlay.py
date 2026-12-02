@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
@@ -54,6 +54,16 @@ def circles(side: str, scale: float = 1.0):
     return out
 
 
+def bubble_bounds(side: str, scale: float) -> QRect:
+    """气泡小窗的外框（逻辑像素，相对头顶中心）。只由哪一侧和人物大小决定，和有没有在显示无关。"""
+    shapes = circles(side)
+    x0 = math.floor((min(cx - r for cx, _, r in shapes) - PAD) * scale)
+    y0 = math.floor((min(cy - r for _, cy, r in shapes) - PAD) * scale)
+    x1 = math.ceil((max(cx + r for cx, _, r in shapes) + PAD) * scale)
+    y1 = math.ceil((max(cy + r for _, cy, r in shapes) + PAD) * scale)
+    return QRect(x0, y0, x1 - x0, y1 - y0)
+
+
 class WorkBubble(QWidget):
     def __init__(self, pet):
         super().__init__(pet)
@@ -84,14 +94,10 @@ class WorkBubble(QWidget):
         if (scale, side) != (self.scale, self.side):
             self.scale, self.side = scale, side
             self.update()
-        shapes = circles(side)
-        x0 = math.floor((min(cx - r for cx, _, r in shapes) - PAD) * scale)
-        y0 = math.floor((min(cy - r for _, cy, r in shapes) - PAD) * scale)
-        x1 = math.ceil((max(cx + r for cx, _, r in shapes) + PAD) * scale)
-        y1 = math.ceil((max(cy + r for _, cy, r in shapes) + PAD) * scale)
-        self.origin = QPointF(x0, y0)
-        self.setFixedSize(x1 - x0, y1 - y0)
-        self.move(head_top.x() + x0, head_top.y() + y0)
+        bounds = bubble_bounds(side, scale)
+        self.origin = QPointF(bounds.topLeft())
+        self.setFixedSize(bounds.size())
+        self.move(head_top + bounds.topLeft())
 
     def show_motion(self, motion: Motion) -> None:
         content = (motion.dots, motion.prop, motion.prop_scale, motion.prop_alpha, motion.prop_hop)

@@ -522,6 +522,10 @@ class V3PetWindow(PetWindow):
         if got is not None:
             local = self._v3_scene_local(got[0], got[0].head_top)
             return self.mapToGlobal(QPoint(round(local.x()), round(local.y() + self._sh * 0.04)))
+        return self._rig_head_anchor()
+
+    def _rig_head_anchor(self) -> QPoint:
+        """同 head_anchor，但不看姿势变体。"""
         rig = self._v3_rig
         foot_y = rig.v3_foot[1]
         top = rig.v3_visible[1]
@@ -957,13 +961,24 @@ class V3PetWindow(PetWindow):
             self._place_work_dots()
         overlay.show_motion(motion)
 
-    def _place_work_dots(self) -> None:
+    def _bubble_head(self, anchor: QPoint) -> tuple[QPoint, float]:
+        """(头顶中心, 人物大小相对气泡基准的倍数)。"""
         from shion.work_overlay import BASE_FIGURE
         rig = self._v3_rig
         figure = (rig.v3_foot[1] - rig.v3_visible[1]) * self._v3_scale
-        anchor = self.head_anchor()
-        top = QPoint(anchor.x(), anchor.y() - round(self._sh * 0.04))
-        self._work_dots.place(top, figure / BASE_FIGURE, self._v3_side)
+        return QPoint(anchor.x(), anchor.y() - round(self._sh * 0.04)), figure / BASE_FIGURE
+
+    def _place_work_dots(self) -> None:
+        self._work_dots.place(*self._bubble_head(self.head_anchor()), self._v3_side)
+
+    def work_bubble_reserve(self) -> tuple[QRect, ...]:
+        """任务标签给道具气泡留的地方（全局坐标）：小动作开着就一直留、两侧都留，不看气泡在不在显示，
+        所以气泡弹出、收起时标签不会动。关掉小动作时为空。"""
+        if self._v3_work is None:
+            return ()
+        from shion.work_overlay import bubble_bounds
+        top, scale = self._bubble_head(self._rig_head_anchor())
+        return tuple(bubble_bounds(side, scale).translated(top) for side in ("left", "right"))
 
     def v3_sleep_z_anchor(self, state: str):
         """睡觉 Z 的出发点（全局坐标）。只有床上睡（bed）的姿势变体有自己的锚点；其余返回 None，走 V2 的。"""

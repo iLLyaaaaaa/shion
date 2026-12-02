@@ -19,6 +19,7 @@ from shion.task_board import BoardInputs, TaskBoard
 from shion.task_chips import GAP, ROW, SPACING, TaskChips, place_chips
 from shion.tasks import TaskLedger
 from shion.v3_prewarm import InlineExecutor
+from shion.work_motion import Motion, WorkMotion
 from tests.test_controller import env, qapp
 
 
@@ -393,3 +394,100 @@ def test_snapshot_composes_chip_preview(qapp, side, overlays):
                             chips_side=side, chips_overlays=overlays)
     assert not image.isNull()
     assert image.width() > 400
+
+
+# ---------------------------------------------------------------- 3.6 S3：避开工作时的道具气泡，而且不跳
+def _reserve_scene(height, side):
+    scene = SnapshotScene("working", height=height, side=side)
+    pet = scene.win
+    pet.setAttribute(Qt.WA_DontShowOnScreen)
+    pet.set_work_motion(WorkMotion(pet.monotonic_time))
+    pet.move((-500 if side == "left" else -1000) - pet.width() // 2, 0)
+    pet.move(pet.x(), AVAIL.bottom() + 1 - (pet.body_rect()[1] - pet.y() + pet.body_rect()[3]))
+    pet.show()
+    chips = TaskChips(pet, available=lambda _point: AVAIL)
+    chips.setAttribute(Qt.WA_DontShowOnScreen)
+    return scene, pet, chips
+
+
+@pytest.mark.parametrize("expanded", [False, True])
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("height", [160, 200, 260, 320])
+def test_chips_keep_clear_of_the_bubble_and_do_not_move_with_it(qapp, monkeypatch, height, side, expanded):
+    monkeypatch.setattr(v3_window, "PREWARM_EXECUTOR", InlineExecutor())
+    scene, pet, chips = _reserve_scene(height, side)
+    with scene:
+        try:
+            for count in range(1, 9):
+                chips.expanded = expanded and count > 4
+                pet._sync_work_bubble(Motion())
+                chips.present(render_view(count), Lines("zh").ui)
+                before = chips.geometry()
+                assert chips.isVisible() and AVAIL.contains(before)
+                pet._sync_work_bubble(Motion(prop="magnifier"))
+                bubble = pet._work_dots
+                assert bubble.isVisible() and pet._v3_side == side
+                QCoreApplication.sendPostedEvents()
+                chips.follow()
+                qapp.processEvents()
+                assert chips.geometry() == before and chips.isVisible()
+                assert not before.intersects(bubble.geometry())
+                assert bubble.geometry() in pet.work_bubble_reserve()
+                pet._sync_work_bubble(Motion())
+                chips.follow()
+                assert chips.geometry() == before
+                # 不会因为气泡被挤到头顶以上：竖直位置和没有保留区时一样
+                pet.set_work_motion(None)
+                chips.follow()
+                free = chips.geometry()
+                assert free.top() == before.top()
+                near = free.adjusted(-GAP, -GAP, GAP, GAP).intersects(bubble.geometry())
+                assert (free == before) is not near  # 不碰的时候位置不变；小动作关掉就恢复原样
+                pet.set_work_motion(WorkMotion(pet.monotonic_time))
+        finally:
+            chips.hide()
+            chips.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+def test_chips_do_not_move_when_a_turn_starts_or_ends(env):
+    pet = env.win
+    pet.setAttribute(Qt.WA_DontShowOnScreen)
+    pet.auto_side = False
+    pet.show()
+    ctl = env.ctl
+    ctl.set_work_motion_enabled(True)
+    for i in range(5):
+        ctl.handle_event("prompt", meta={"session": f"s{i}"})
+        ctl.handle_event("stop", meta={"session": f"s{i}"})
+    ctl.bubble.dismiss() if ctl.bubble is not None else None
+    ctl.sync()
+    chips = ctl._task_chips
+    before = chips.geometry()
+    assert chips.isVisible()
+    ctl.handle_event("prompt", meta={"session": "s0"})
+    ctl.handle_event("working", '{"tool": "read", "target": "a"}', {"session": "s0", "tool_id": "t"})
+    for _ in range(40):
+        env.advance(0.1)
+        assert chips.geometry() == before
+    ctl.handle_event("tool_done", meta={"session": "s0", "tool_id": "t"})
+    ctl.handle_event("stop", meta={"session": "s0"})
+    for _ in range(40):
+        env.advance(0.1)
+        assert chips.geometry() == before
+
+
+def test_reserve_moves_the_column_outward_and_falls_back_at_the_edge():
+    body = QRect(-1030, 320, 250, 200)
+    pet = body.adjusted(-15, -20, 15, 20)
+    reserve = (QRect(pet.right() - 20, 330, 80, 120),)
+    small, tall = QSize(192, 26), QSize(192, 206)
+    free = place_chips(body, pet, tall, AVAIL, (), "right")
+    moved = place_chips(body, pet, tall, AVAIL, (), "right", reserve)
+    assert moved.top() == free.top() and moved.left() == reserve[0].right() + 1 + GAP
+    low = (QRect(reserve[0].x(), 0, 80, 60),)
+    assert place_chips(body, pet, small, AVAIL, (), "right", low) == place_chips(body, pet, small, AVAIL, (), "right")
+    edge = QRect(AVAIL.x(), AVAIL.y(), free.right() + 5 - AVAIL.x(), AVAIL.height())  # 外侧放不下
+    fallback = place_chips(body, pet, tall, edge, (), "right", reserve)
+    assert fallback.left() == free.left() and edge.contains(fallback)
+    assert not fallback.intersects(reserve[0])
