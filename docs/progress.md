@@ -4,6 +4,17 @@
 
 ## 当前状态总览
 
+### 2026-12-02 3.6.0 S1：删掉喂零食（未推送，等审查）
+
+- 分支 `feature/v36`（从 master `32e34fa`，主目录），代码提交 `b13c06f`。`docs/v36-plan.md` 不跟踪。
+- 删了：零食页、`busy` 和“正在吃”提示；`snacks.json`（吃饱回应 `full_response` 就是 `snack_full`，没有别的台词）；`CrumbOverlay` / `Crumbs`；`state.eating`、`start_snack`、`cancel_snack`、`snack_limit` 和吃完结算；`start_chewing`、`chew` / `chewing`；`mouth_anchor`（只有碎屑和 `--panel eating` 在用，`head_anchor` 不动）及 `MOUTH_RIG`、`MOUTH_FRACTION`；`--panel snacks|eating`；bundle_smoke 的 snacks 截图项（换成 dialogue，自检总数是数出来的）；state 预览的“喂零食”按钮；三语 `dialogue_snacks`、`dialogue_eating`，以及用户补的 `dialogue_back`（返回按钮没了）。
+- 对话首页从 1 开始编号，等级不够的照旧隐藏；0 键不再有用途。
+- 存档兼容：版本仍是 5。顶层 `snacks` 读进来、原样写回，新代码不再改它，也不再跨日清零；`affection_daily` 不再有 `snack` 键，旧档里的会被丢掉（降级回 3.5.1 时它会补成 0，再用 `snacks.count` 回填，不会多领额度）；`affection.json` 删了 `snack`，配置里多一个 `snack` 键（任何内容）都忽略、不判失效。每天好感上限 33 → 23，阈值不动。
+- 周报没动：`COUNTERS` 仍含 `snacks`，`weekly_snacks` / `weekly_chip_snacks`、`treats` 称号留给 S2；现在不再有新的零食计数产生，周报里这块会是 0，S2 删。
+- 测试：相关 23 个文件，共 `926 passed`、5 跳过（`build/pytest-tmp/v36-s1/*.log`，没跑全量）；新增 `tests/test_no_snacks.py` 10 条（旧 v5 存档加载和写回、跨日无 `snack` 键、配置多一个 `snack` 键、首页从 1 编号）。
+- 做完检查的 grep 剩余命中：`weekly.py:11, 185`、`weekly_ui.py:302`、三语 `weekly_snacks` / `weekly_chip_snacks`、`weekly_titles.json` 的 `treats`（都是 S2）；`state.py` 的 `snacks` 字段、读档、写档和一条兼容注释；`affection.py:79` 的兼容注释；`tools/v3_face_features.py:77` 的 “treating”（误报）。
+- 下一步：用户审 S1；之后 S2（周报 + 文档）。
+
 ### 2026-12-02 诗音 3.5.1 · 已发布
 
 - `origin/master` 从 `758d471` 快进到 `9dcf168`（含只在本地的 3.5.0 发布记录 `92bca47` 和 3.5.1 的 7 个提交），附注标签 `v3.5.1` 指向 `9dcf168`（标签作者 noreply）。只推了 `master` 和 `v3.5.1`，没推 `backup`。
