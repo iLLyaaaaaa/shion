@@ -4,6 +4,14 @@
 
 ## 当前状态总览
 
+### 2026-12-02 3.5.1 S2：README 打字 / 气泡 GIF（未推送）
+
+- `tools/make_media.py` 加 `typing.gif`：真实窗口（`SnapshotScene`，rig 左侧 = 诗音在屏幕右半边、气泡在头左）挂正式 `WorkMotion`，按假时钟喂 Read → Edit → Bash → Stop；每帧窗口图 + `WorkBubble.draw` 画进带边距的画布，所有帧共用一个裁切框，最后 0.4 秒淡回第一帧。`validate_files` 的 GIF 时长按文件名查（`GIF_DURATIONS`），`TYPING_LIMIT` 1.5 MB；`write_gif` 加帧时长参数。
+- 20 fps 时 1.83 MB 超限，改 12.5 fps（80 ms；GIF 时长以 10 ms 计，15 fps 除不尽）：7.6 秒、1,393,788 字节。Pillow 会把相同的连续帧合并，文件里实际 72 帧。种子 42 不出成功点头（短工具 25%），改 `TYPING_SEED = 1`：只在 Bash 结束时点头一次，生成时检查，不满足就报错。
+- 两次生成 20 张逐字节相同；`test_make_media` `13 passed`（含整套两遍，11 分钟，子进程超时从 600 改 1200 秒）。
+- 重新生成时 hero.gif、permission.*、weekly.* 和仓库里不一样（11/18 之后别的版本改过面板和周报，非本次），只新增 typing.gif，其他图没动。三语 README 的 TODO 换成 GIF（alt 和说明三语）。用户看过 GIF 后确认。
+- 下一步：第 4、5 节（spec / README 补 ⏸、版本号 3.5.1、全量测试、reviewer、打包、发布说明）。
+
 ### 2026-12-02 3.5.1 S1：未完成清单的 ⏸ 和新台词（未推送）
 
 - 分支 `feature/v351`（从 `92bca47`，主目录）。`docs/v351-plan.md` 不跟踪。

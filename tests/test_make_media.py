@@ -130,7 +130,7 @@ def small_batch(directory):
     for name in media.NAMES:
         image = Image.new("RGB", media.image_size(name), "white")
         if name.endswith(".gif"):
-            image.save(directory / name, duration=media.GIF_DURATION_MS, loop=0)
+            image.save(directory / name, duration=media.GIF_DURATIONS[name], loop=0)
         else:
             image.save(directory / name)
 
@@ -145,6 +145,10 @@ def test_budget_validation_checks_each_file_and_existing_directory_total(tmp_pat
     with monkeypatch.context() as patch:
         patch.setattr(media, "GIF_LIMIT", 1)
         with pytest.raises(ValueError, match="hero.gif 超限"):
+            media.validate_files(output)
+    with monkeypatch.context() as patch:
+        patch.setattr(media, "TYPING_LIMIT", 1)
+        with pytest.raises(ValueError, match="typing.gif 超限"):
             media.validate_files(output)
     with monkeypatch.context() as patch:
         patch.setattr(media, "PNG_LIMIT", 1)
@@ -167,6 +171,19 @@ def test_validation_rejects_wrong_size_metadata_and_loop_seam(tmp_path):
                duration=2000, loop=0)
     with pytest.raises(ValueError, match="首尾衔接"):
         media.validate_files(output)
+    first.save(output / "hero.gif", duration=media.GIF_DURATION_MS, loop=0)
+    first.save(output / "typing.gif", duration=media.GIF_DURATION_MS, loop=0)  # 时长按文件名查
+    with pytest.raises(ValueError, match="首尾衔接"):
+        media.validate_files(output)
+
+
+def test_typing_clip_reads_types_runs_nods_and_loops(qapp):
+    """打字片段：书和终端气泡、抬手帧、只在 Bash 结束时点头（typing_frames 自己检查），首尾一致。"""
+    frames = media.typing_frames()
+    assert len(frames) == media.TYPING_FRAMES == 95
+    assert all(frame.size == media.HERO_SIZE for frame in frames)
+    assert frames[0].tobytes() == frames[-1].tobytes()
+    assert media.TYPING_DURATION_MS == 7600 and media.TYPING_FRAME_MS % 10 == 0
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="README 媒体固定使用 Windows 字体与原生 Qt")
@@ -198,13 +215,13 @@ print(json.dumps(first))
 '''
     output = tmp_path / "first"
     result = subprocess.run([sys.executable, "-c", code, str(output)], cwd=root,
-                            capture_output=True, timeout=600)  # V3 的预热放在当前线程做，整套约 2 分钟/批
+                            capture_output=True, timeout=1200)  # V3 的预热放在当前线程做，整套约 4 分钟/批（含 typing.gif）
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     report = json.loads(result.stdout)
-    assert len(report) == len(media.NAMES) == 19
+    assert len(report) == len(media.NAMES) == 20
     other = tmp_path / "second"
     result = subprocess.run([sys.executable, "tools/make_media.py", "--output-dir", str(other)],
-                            cwd=root, capture_output=True, timeout=600)
+                            cwd=root, capture_output=True, timeout=1200)
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     for name in media.NAMES:
         assert (output / name).read_bytes() == (other / name).read_bytes(), name

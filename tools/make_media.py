@@ -31,11 +31,29 @@ STILL_SIZE = (720, 420)
 FONTS = {"zh": "Microsoft YaHei UI", "en": "Cascadia Mono", "ja": "Yu Gothic UI"}
 WEEKLY_SIZE = (600, 750)
 STAMINA_SIZE = (720, 330)
-NAMES = ("hero.gif", "pat.png", "pinch.png", "lift.png", "working.png", "side.zh.png", "side.en.png", "side.ja.png", "desk.png",
+TYPING_FRAME_MS = 80  # 12.5 fps：20 fps 时 1.83 MB 超过上限；GIF 帧时长以 10 毫秒为单位，15 fps 除不尽
+TYPING_FPS = 1000 / TYPING_FRAME_MS
+TYPING_LENGTH, TYPING_FADE_AT = 7.6, 7.2  # 秒：最后 0.4 秒淡回第一帧（首尾逐字节一致）
+TYPING_FRAMES = round(TYPING_LENGTH * TYPING_FPS)
+TYPING_DURATION_MS = TYPING_FRAMES * TYPING_FRAME_MS
+# 小动作调度器的种子：短工具成功点头有 25% 概率，这个种子在这条时间表里只在 Bash 结束时点头一次
+# （读文件、改文件结束时都不点头）。typing_frames 会检查，不满足就报错。
+TYPING_SEED = 1
+# (时刻, hook 事件, tool_id, hook 工具类别)：读文件（书）→ 改文件（打字）→ 跑命令（终端）→ 成功点头 → 一轮结束
+TYPING_EVENTS = (
+    (0.5, "PreToolUse", "read", "read"), (1.6, "PostToolUse", "read", ""),
+    (2.2, "PreToolUse", "edit", "edit"), (3.6, "PostToolUse", "edit", ""),
+    (4.2, "PreToolUse", "bash", "bash"), (5.6, "PostToolUse", "bash", ""),
+    (6.4, "Stop", "", ""),
+)
+TYPING_PAD = 80  # 逻辑像素：气泡在窗口外（头的左上方），先画进带边距的画布再统一裁切
+NAMES = ("hero.gif", "typing.gif", "pat.png", "pinch.png", "lift.png", "working.png", "side.zh.png", "side.en.png", "side.ja.png", "desk.png",
          "permission.zh.png", "permission.en.png", "permission.ja.png", "sleep-bed.png",
          "weekly.zh.png", "weekly.en.png", "weekly.ja.png",
          "stamina.zh.png", "stamina.en.png", "stamina.ja.png")
 GIF_LIMIT, PNG_LIMIT, WEEKLY_LIMIT, TOTAL_LIMIT = 2_000_000, 300_000, 500_000, 6_000_000
+TYPING_LIMIT = 1_500_000
+GIF_DURATIONS = {"hero.gif": GIF_DURATION_MS, "typing.gif": TYPING_DURATION_MS}
 # 体力四档按 5 小时额度；配图只用精灵，不读额度数据。
 STAMINA_TIERS = (("idle", "< 50%"), ("yawn", "50–80%"), ("slump", "80–95%"), ("collapse", "≥ 95%"))
 STAMINA_NAMES = {"zh": ("精神", "打哈欠", "趴下", "倒地"),
@@ -63,6 +81,8 @@ def image_size(name: str) -> tuple[int, int]:
 
 
 def size_limit(name: str) -> int:
+    if name == "typing.gif":
+        return TYPING_LIMIT
     return GIF_LIMIT if name.endswith(".gif") else WEEKLY_LIMIT if name.startswith("weekly.") else PNG_LIMIT
 
 
@@ -198,6 +218,80 @@ def hero_frames() -> list[Image.Image]:
         finally:
             hearts.close()
             hearts.deleteLater()
+    return frames
+
+
+def typing_frames() -> list[Image.Image]:
+    """README 的打字 / 道具气泡片段：真实窗口 + 正式的 WorkMotion 和 WorkBubble（参数都来自
+    shion/work_motion.py、shion/work_overlay.py）。诗音在屏幕右半边（rig 左侧），气泡在头的左边。
+    按 TYPING_EVENTS 喂 hook 事件，假时钟逐帧推进；最后淡回第一帧，GIF 无缝循环。"""
+    from PySide6.QtCore import QPoint, QPointF, QRect, Qt
+    from PySide6.QtGui import QImage, QPainter
+    from shion.animator import ease_out
+    from shion.app import SnapshotScene
+    from shion.work_motion import WorkMotion
+
+    pieces, shorts, props, typed = [], [], set(), 0
+    with SnapshotScene("working", height=260, activity="quiet", seed=SEED, scale=SCALE, side="left") as scene:
+        win = scene.win
+        motion = WorkMotion(win.monotonic_time, seed=TYPING_SEED)
+        win.set_work_motion(motion)
+        pending = list(TYPING_EVENTS)
+        try:
+            for index in range(TYPING_FRAMES):
+                elapsed = index / TYPING_FPS
+                while pending and pending[0][0] <= elapsed + 1e-9:
+                    at, kind, tool_id, tool = pending.pop(0)
+                    scene.advance_to(at)
+                    short = motion.event(kind, tool_id=tool_id, tool=tool)
+                    if short:
+                        shorts.append((at, short))
+                scene.advance_to(elapsed)
+                frame = win.render_frame(SCALE)
+                size = frame.deviceIndependentSize().toSize()
+                canvas = QImage((size.width() + 2 * TYPING_PAD) * SCALE, (size.height() + TYPING_PAD) * SCALE,
+                                QImage.Format_ARGB32_Premultiplied)
+                canvas.setDevicePixelRatio(SCALE)
+                canvas.fill(Qt.transparent)
+                painter = QPainter(canvas)
+                try:
+                    painter.drawImage(QPoint(TYPING_PAD, TYPING_PAD), frame)
+                    bubble = win._work_dots
+                    if bubble is not None and bubble.active:
+                        at = win.mapFromGlobal(bubble.pos()) + QPoint(TYPING_PAD, TYPING_PAD)
+                        if not QRect(QPoint(0, 0), canvas.deviceIndependentSize().toSize()).contains(
+                                QRect(at, bubble.size())):
+                            raise ValueError("气泡超出 typing.gif 的画布边距")
+                        painter.translate(QPointF(at))
+                        bubble.draw(painter)
+                        props.add(win._v3_work_sample.prop)
+                finally:
+                    painter.end()
+                typed += win._v3_settings.typing_up
+                image = pil_image(canvas)
+                box = image.getchannel("A").getbbox()
+                pieces.append((box, image.crop(box)))
+        finally:
+            win.set_work_motion(None)
+    if shorts != [(5.6, "success")] or not {"book", "terminal"} <= props or not typed:
+        raise RuntimeError(f"typing.gif 的动作不对：点头 {shorts}、道具 {sorted(p for p in props if p)}、抬手帧 {typed}")
+    # 所有帧共用一个裁切框，脚底位置不跳
+    left = min(b[0] for b, _ in pieces)
+    top = min(b[1] for b, _ in pieces)
+    right = max(b[2] for b, _ in pieces)
+    bottom = max(b[3] for b, _ in pieces)
+    frames, first = [], None
+    for index, (box, piece) in enumerate(pieces):
+        content = Image.new("RGBA", (right - left, bottom - top))
+        content.paste(piece, (box[0] - left, box[1] - top))
+        image = card(content, HERO_SIZE, crop=False)
+        if first is None:
+            first = image.copy()
+        elapsed = index / TYPING_FPS
+        if elapsed >= TYPING_FADE_AT:
+            span = TYPING_LENGTH - TYPING_FADE_AT - 1 / TYPING_FPS
+            image = Image.blend(image, first, ease_out(min(1.0, (elapsed - TYPING_FADE_AT) / span)))
+        frames.append(downsample(image, HERO_SIZE))
     return frames
 
 
@@ -418,14 +512,14 @@ def stamina_image(lang: str):
     return canvas
 
 
-def write_gif(path: Path, frames: list[Image.Image]) -> None:
+def write_gif(path: Path, frames: list[Image.Image], frame_ms: int = 1000 // FPS) -> None:
     # 整段动画共同量化，避免逐帧调色板闪烁；无随机抽样、无抖动。
     atlas = Image.new("RGB", (HERO_SIZE[0], HERO_SIZE[1] * len(frames)))
     for index, frame in enumerate(frames):
         atlas.paste(frame, (0, index * HERO_SIZE[1]))
     palette = atlas.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     encoded = [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in frames]
-    encoded[0].save(path, save_all=True, append_images=encoded[1:], duration=1000 // FPS,
+    encoded[0].save(path, save_all=True, append_images=encoded[1:], duration=frame_ms,
                     loop=0, disposal=1, optimize=False)
 
 
@@ -449,7 +543,7 @@ def validate_files(directory: Path, other_bytes: int = 0) -> list[dict]:
                 for index in range(image.n_frames):
                     image.seek(index)
                     duration += image.info["duration"]
-                if duration != GIF_DURATION_MS or image.convert("RGB").tobytes() != first:
+                if duration != GIF_DURATIONS[name] or image.convert("RGB").tobytes() != first:
                     raise ValueError("GIF 时长或首尾衔接错误")
             elif image.mode != "RGB" or image.info:
                 raise ValueError(f"{name} 必须是不带元数据的 RGB PNG")
@@ -471,6 +565,7 @@ def generate_media(output_dir: Path) -> list[dict]:
     with tempfile.TemporaryDirectory(prefix=".make-media-", dir=output_dir.parent) as temporary:
         staging = Path(temporary)
         write_gif(staging / "hero.gif", hero_frames())
+        write_gif(staging / "typing.gif", typing_frames(), TYPING_FRAME_MS)
         for name, image in still_images():
             downsample(card(image, STILL_SIZE), STILL_SIZE).save(staging / name, compress_level=9)
         for name, image in weekly_images():
