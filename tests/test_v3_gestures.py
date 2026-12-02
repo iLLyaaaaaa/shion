@@ -461,7 +461,9 @@ def test_knock_lines_use_low_priority_cooldown_and_protest_line_is_not_blocked(e
 def test_knock_consumes_a_waiting_weekly_offer_before_speaking(env, monkeypatch):  # noqa: F811
     opened = []
     monkeypatch.setattr(env.ctl, "open_weekly", lambda *a: opened.append(a))
-    env.ctl._weekly_offer = object()
+    assert env.ctl.say_text("周报好了", category="weekly_ready")
+    env.ctl._weekly_offer = "2026-01-05"
+    env.said.clear()
     env.ctl._on_knock(False)
     assert opened and env.ctl._weekly_offer is None
     assert env.said == []

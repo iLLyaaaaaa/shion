@@ -576,10 +576,24 @@ class PetController(QObject):
             return self.say(text, priority=priority, category=category)
         return False
 
+    def _saying(self, category: str) -> bool:
+        """气泡里此刻显示的就是这一类台词（没被换掉、收起或到时）。"""
+        return self._speech.category == category and self.window.monotonic_time() < self._speech.until
+
+    def _take_weekly_offer(self) -> bool:
+        """点了诗音：周报提示正显示着才算；不管算不算都用掉。"""
+        offered, self._weekly_offer = self._weekly_offer is not None, None
+        return offered and self._saying("weekly_ready")
+
+    def _take_health_offer(self) -> bool:
+        offered, self._health_offer = self._health_offer, False
+        return offered and self._saying("health")
+
     def say(self, text: str, *, priority: Priority = Priority.MEDIUM,
             category: str = "status", sticky: bool = False) -> bool:
         if not self._speech.start(self.window.monotonic_time(), text, priority, category, sticky):
             return False
+        self._weekly_offer, self._health_offer = None, False  # 气泡换成别的话了：之前那句提示不再能点
         if category not in ("desktop_chat", "budget_warning"):
             log.info("说：%s", text)
         if sticky:
@@ -628,11 +642,10 @@ class PetController(QObject):
         self._try_time_speech()
 
     def _on_click(self) -> None:
-        if self._weekly_offer is not None:
-            self._weekly_offer = None
+        if self._take_weekly_offer():
             self.open_weekly(True)
             return
-        if self._health_offer:
+        if self._take_health_offer():
             self.open_health()
             return
         self.window.stop_motion()
@@ -644,8 +657,7 @@ class PetController(QObject):
 
     def _on_knock(self, protest: bool = False) -> None:
         """V3 敲头：不算戳、不加好感。有待点的周报卡片时先给它。"""
-        if self._weekly_offer is not None:
-            self._weekly_offer = None
+        if self._take_weekly_offer():
             self.open_weekly(True)
             return
         self.react([Reaction("say", "head_knock_stop" if protest else "head_knock")])
@@ -1899,7 +1911,7 @@ class PetController(QObject):
 
     def _try_weekly_notice(self, now):
         week = str(week_start(now.date()))
-        if self._weekly_offer is not None and self.window.monotonic_time() >= self._speech.until:
+        if self._weekly_offer is not None and not self._saying("weekly_ready"):
             self._weekly_offer = None
         if (not self._weekly_started or self.state.save.connection_prompt == 'pending'
                 or self._connection_waiting
@@ -2266,7 +2278,7 @@ class PetController(QObject):
         self._health_notice = len(found) if found else None
 
     def _try_health_notice(self) -> None:
-        if self._health_offer and self.window.monotonic_time() >= self._speech.until:
+        if self._health_offer and not self._saying("health"):
             self._health_offer = False
         if (self._health_notice is None or self._menu_open or self.hub.permissions.pending()
                 or self.window.monotonic_time() < self._speech.until):

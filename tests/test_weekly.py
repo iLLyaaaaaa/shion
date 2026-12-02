@@ -1133,3 +1133,61 @@ def test_missing_weekly_sprite_logs_a_warning_and_still_renders(tmp_path, monkey
         image = render_card(preview())
     assert not image.isNull()
     assert any('weekly sprite missing' in r.getMessage() for r in caplog.records)
+
+
+# ---------------------------------------------------------------- 3.6 S3：提示被换掉 / 收起后，点她不再打开
+def _cover(ctl):
+    from shion.speech import Priority
+    assert ctl.say_text("别的话", priority=Priority.HIGH, category="claude_done")
+
+
+OFFER_ENDED = [
+    _cover,
+    lambda ctl: ctl.set_muted(True),
+    lambda ctl: ctl._speech.dismiss(),
+    lambda ctl: ctl.set_language("en"),
+]
+OFFER_ENDED_IDS = ["covered", "muted", "dismissed", "language"]
+
+
+def _offer_weekly(e):
+    e.ctl._weekly_started = True
+    e.data.connection_prompt = "skipped"
+    e.mono[0] += 100
+    e.ctl._try_weekly_notice(e.now)
+    assert e.ctl._weekly_offer
+
+
+@pytest.mark.parametrize("poke", ["_on_click", "_on_knock"])
+@pytest.mark.parametrize("end", OFFER_ENDED, ids=OFFER_ENDED_IDS)
+def test_weekly_offer_is_gone_once_its_bubble_is_gone(env, monkeypatch, end, poke):
+    ctl, opened = env.ctl, []
+    monkeypatch.setattr(ctl, "open_weekly", lambda *a: opened.append(a))
+    _offer_weekly(env)
+    end(ctl)
+    getattr(ctl, poke)()
+    assert opened == [] and ctl._weekly_offer is None
+
+
+@pytest.mark.parametrize("poke", ["_on_click", "_on_knock"])
+def test_weekly_offer_opens_while_it_is_showing(env, monkeypatch, poke):
+    ctl, opened = env.ctl, []
+    monkeypatch.setattr(ctl, "open_weekly", lambda *a: opened.append(a))
+    _offer_weekly(env)
+    getattr(ctl, poke)()
+    assert opened == [(True,)] and ctl._weekly_offer is None
+
+
+@pytest.mark.parametrize("end", OFFER_ENDED + [None], ids=OFFER_ENDED_IDS + ["expired"])
+def test_weekly_offer_is_cleared_by_the_tick(env, monkeypatch, end):
+    ctl, opened = env.ctl, []
+    monkeypatch.setattr(ctl, "open_weekly", lambda *a: opened.append(a))
+    _offer_weekly(env)
+    if end is None:
+        env.mono[0] = ctl._speech.until
+    else:
+        end(ctl)
+    ctl._try_weekly_notice(env.now)
+    assert ctl._weekly_offer is None
+    ctl._on_click()
+    assert opened == []

@@ -508,3 +508,54 @@ def test_health_and_connection_panels_never_overlap(home_env):
     assert not e.ctl._connection_panel.isVisible()
     e.ctl.open_connection()  # 反过来：菜单打开连接面板时体检让开
     assert e.ctl._connection_panel.isVisible() and not e.ctl._health_panel.isVisible()
+
+
+# ---------------------------------------------------------------- 3.6 S3：提示被换掉 / 收起后，点她不再打开
+def _cover(ctl):
+    from shion.speech import Priority
+    assert ctl.say_text("别的话", priority=Priority.HIGH, category="claude_done")
+
+
+OFFER_ENDED = [
+    _cover,
+    lambda ctl: ctl.set_muted(True),
+    lambda ctl: ctl._speech.dismiss(),
+    lambda ctl: ctl.set_language("en"),
+]
+OFFER_ENDED_IDS = ["covered", "muted", "dismissed", "language"]
+
+
+def _offer_health(e):
+    e.ctl._health_notice = 1
+    e.mono[0] += 100
+    e.ctl._try_health_notice()
+    assert e.ctl._health_offer
+
+
+def test_health_offer_opens_while_it_is_showing(home_env):
+    _offer_health(home_env)
+    home_env.ctl._on_click()
+    assert home_env.ctl._health_panel.isVisible() and not home_env.ctl._health_offer
+
+
+@pytest.mark.parametrize("end", OFFER_ENDED, ids=OFFER_ENDED_IDS)
+def test_health_offer_is_gone_once_its_bubble_is_gone(home_env, end):
+    ctl = home_env.ctl
+    _offer_health(home_env)
+    end(ctl)
+    ctl._on_click()  # 不等下一个 tick
+    assert ctl._health_panel is None and not ctl._health_offer
+
+
+@pytest.mark.parametrize("end", OFFER_ENDED + [None], ids=OFFER_ENDED_IDS + ["expired"])
+def test_health_offer_is_cleared_by_the_tick(home_env, end):
+    ctl = home_env.ctl
+    _offer_health(home_env)
+    if end is None:
+        home_env.mono[0] = ctl._speech.until
+    else:
+        end(ctl)
+    ctl._try_health_notice()
+    assert not ctl._health_offer
+    ctl._on_click()
+    assert ctl._health_panel is None
