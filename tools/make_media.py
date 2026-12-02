@@ -288,7 +288,9 @@ def typing_frames() -> list[Image.Image]:
         if first is None:
             first = image.copy()
         elapsed = index / TYPING_FPS
-        if elapsed >= TYPING_FADE_AT:
+        if index == len(pieces) - 1:
+            image = first  # 末帧就是第一帧：首尾逐字节一致，不靠浮点恰好算到 1
+        elif elapsed >= TYPING_FADE_AT:
             span = TYPING_LENGTH - TYPING_FADE_AT - 1 / TYPING_FPS
             image = Image.blend(image, first, ease_out(min(1.0, (elapsed - TYPING_FADE_AT) / span)))
         frames.append(downsample(image, HERO_SIZE))

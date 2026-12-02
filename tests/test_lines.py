@@ -10,7 +10,7 @@ from shion.lines import (
 # 状态机和界面层会用到的台词类别（见 progress.md 的“第 3 步接口”）
 NEEDED = {
     "poke", "stop", "dizzy", "drag", "wake", "neglect_return", "praise_menu",
-    "claude_working", "claude_done", "pat", "greeting", "claude_waiting",
+    "claude_working", "claude_done", "claude_stopped_unfinished", "pat", "greeting", "claude_waiting",
     "intro", "startup", "idle_talk",
     "plan_ready", "cheek_pull", "cheek_release", "tickle", "tickle_end",
     "time_morning", "time_noon", "time_evening", "time_late", "time_dawn",
@@ -20,7 +20,7 @@ NEEDED = {
 @pytest.mark.parametrize("lang", ["zh", "en", "ja"])
 def test_expanded_native_pools_and_time_lines(lang):
     raw = json.loads((LINES_DIR / f"{lang}.json").read_text(encoding="utf-8"))["lines"]
-    counts = {"claude_working": 6, "claude_done": 7, "claude_waiting": 4,
+    counts = {"claude_working": 6, "claude_done": 7, "claude_stopped_unfinished": 4, "claude_waiting": 4,
               "tool_error": 5, "nudge": 5, "idle_talk": 8, "pat": 7, "greeting": 5}
     counts.update({f"time_{period}": 3 for period in ("morning", "noon", "evening", "late", "dawn")})
     for key, count in counts.items():

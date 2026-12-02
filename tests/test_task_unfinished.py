@@ -102,6 +102,38 @@ def test_unfinished_chip_is_dismissed_and_cleared_like_done():
     assert view(board, working=()).all_chips == ()
 
 
+def test_wrap_up_counts_items_beyond_the_title_limit():
+    board = TaskBoard()
+    plan(board, ["completed", "pending"], more=5)
+    assert board.note_cc_stop("s", ended_by_shion=False, now=12) == 6  # 1 项 + 超出的 5 项
+    board.note_cc_turn("s")
+    view(board)
+    board.note_plan("s", {"done": [2]})
+    board.note_plan("s", {"wrap": True})  # 没有 pending 了：超出的那些也算完成
+    assert board.note_cc_stop("s", ended_by_shion=False, now=13) == 0
+
+
+def test_unfinished_row_is_evicted_like_any_done_row():
+    from shion.task_board import MAX_DONE
+    board = TaskBoard()
+    tasks(board, "old")
+    board.note_cc_stop("old", ended_by_shion=False, now=1)
+    for number in range(MAX_DONE):
+        board.note_cc_stop(f"s{number}", ended_by_shion=False, now=2 + number)
+    keys = [c.key for c in view(board, working=()).all_chips]
+    assert len(keys) == MAX_DONE and ("claude_code", "old") not in keys
+
+
+def test_link_off_hides_the_mark_and_a_new_round_after_it_has_no_list():
+    board = TaskBoard()
+    tasks(board)
+    view(board)
+    board.note_cc_stop("s", ended_by_shion=False, now=12)
+    assert view(board, working=(), link=False).all_chips == ()  # 关掉联动：清单清空，CC 标签隐藏
+    view(board, link=True)  # 再打开：这个会话开始新一轮
+    assert board.note_cc_stop("s", ended_by_shion=False, now=13) == 0
+
+
 def test_repeated_stop_returns_the_same_count():
     board = TaskBoard()
     tasks(board)
@@ -177,6 +209,32 @@ def test_controller_says_the_new_line_and_draws_pause(env):
     assert done.unfinished == 0
     colors = _mark_colors(chips)
     assert DONE_MARK.rgb() in colors and UNFINISHED_MARK.rgb() not in colors
+
+
+def test_round_ended_by_shion_never_says_the_new_line(env):
+    ctl = env.ctl
+    ctl.handle_event("prompt", meta={"session": "x"})
+    ctl.handle_event("tool_done", meta={"session": "x", "tool_id": "p", "task": {"src": "plan", "items": [
+        {"status": "in_progress", "title": "一"}, {"status": "pending", "title": "二"}]}})
+    ctl._end_pending.add("x")  # 诗音这边结束了这一轮，CC 随后照常发 Stop
+    env.said.clear()
+    ctl.handle_event("stop", meta={"session": "x"})
+    lines = ctl.lines._lines
+    assert not any(t in lines[KEY] or t in lines["claude_done"] for t in env.said)
+    assert ctl._task_chips.view is None or not ctl._task_chips.view.all_chips
+
+
+@pytest.mark.parametrize("display_priority,said", [(2, False), (3, True)])
+def test_v2_display_ranks_the_new_line_like_claude_done(env, monkeypatch, display_priority, said):
+    from types import SimpleNamespace
+    from shion.state import Reaction
+    ctl = env.ctl
+    monkeypatch.setattr(ctl, "v2", SimpleNamespace(core=SimpleNamespace(enabled=True),
+                                                   display=SimpleNamespace(priority=display_priority)))
+    for key in ("claude_done", KEY):
+        env.said.clear()
+        ctl.react([Reaction("say", key)])
+        assert bool(env.said) == said and (not said or env.said[-1] in ctl.lines._lines[key])
 
 
 def _mark_colors(chips):
