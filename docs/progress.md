@@ -4,6 +4,17 @@
 
 ## 当前状态总览
 
+### 2026-12-02 3.6.0 S2：周报 + 文档（未推送，等审查）
+
+- 代码提交 `7062c66`（`feature/v36`）。`treats` 的 id **没有**存进任何存档（`title_for()` 每次渲染实时算，只返回名字 / 评语 / 立绘），所以 id 不变；称号条件改成只看 `pats ≥ 50`，三语名字和评语按计划。
+- 周报小块从 6 个变 5 个，宽度公式改成按个数均分（`chip_w = (1072 - (n-1)·gap) / n`），整行铺满不留空位；`COUNTERS` 去掉 `snacks`，示例数据去掉零食，三语删 `weekly_snacks` / `weekly_chip_snacks`。
+- 旧周报存档：每天的 `snacks` 在读档时被 `clean_stats` 忽略（不报错），下次保存周报存档里就没有它了；顶层 `snacks` 仍原样透传。所以降级回 3.5.1 时这周周报的零食数会少，但不会坏档。S1 里“周报 `snacks` 还在”的断言因此改成“被忽略”。
+- 文档：`docs/spec.md` 的对话菜单（首页 `1～N`）、内容接口（只剩 `talks.json`）、好感度来源和上限（33 → 23、4 级只剩专属台词记为已知限制）、存档兼容、内容包、截图入口、体力铁律、周报记录项和称号表、V3 锚点和姿态都改了；三语 README 的周报、对话、好感度三条改了。
+- 测试：`test_weekly` 的称号文案、小块个数（5 个同行同序）、英文大写标签、`pats=49/50` 边界、三语文案都改或补；`test_no_snacks` 新增旧周报存档兼容。`test_no_snacks` `test_weekly` `test_lines` `test_level_lines` `test_dialogue` `test_affection` 共 `199 + 151` 条通过（`build/pytest-tmp/v36-s2/`）。`test_make_media` 没跑（整套 11 分钟，且不涉及周报内容）。
+- 截图（`build/v36-s2/`）：`weekly.{zh,en,ja}.png`（1200×1500）、`dialogue.{zh,en,ja}.png`（510×456）。按 CLAUDE.md 我没打开 PNG，只核对了尺寸，版面由用户看。
+- `docs/images` 里拍到零食块的图（**没重新生成**）：`weekly.zh.png`、`weekly.en.png`、`weekly.ja.png`（6 个小块里有零食）。其余图（hero.gif、menu-ai / menu-sessions、permission、side 等）不含对话面板，README 里没有对话面板的图。要重新生成请用 `tools/make_media.py`。
+- 下一步：用户审 S2 和截图；之后 S3（小修 A～D，每条先在计划模式里报告根因）。
+
 ### 2026-12-02 3.6.0 S1：删掉喂零食（未推送，等审查）
 
 - 分支 `feature/v36`（从 master `32e34fa`，主目录），代码提交 `b13c06f`。`docs/v36-plan.md` 不跟踪。
