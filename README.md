@@ -53,7 +53,7 @@ She doesn't read your code, doesn't go online, and doesn't chat with the AI on y
 ### Task chips
 
 - Chips beside Shion show Claude Code, Claude Desktop chat, and ChatGPT (Codex) tasks. Yellow means waiting, a blue dot means working, and a green check means finished. A working Claude Code chip shows the current action or a short task summary when available. Hover to see its session and more detail.
-- When Claude Code keeps a task list, the first line of its chip shows the current task's title, with progress such as `2/5` on the right. Hover to see up to 12 tasks (done, current, not started) and the number of subagents running. This works with the `claude` command in a terminal and with the Code tab of Claude Desktop; lists made with `TodoWrite` are not supported. The desktop list relies on internal tools of the app, so an app update may stop progress from showing
+- When Claude Code keeps a task list, the first line of its chip shows the current task's title, with progress such as `2/5` on the right. Hover to see up to 12 tasks (done, current, not started) and the number of subagents running. This works with the `claude` command in a terminal and with the Code tab of Claude Desktop; lists made with `TodoWrite` are not supported. The desktop list relies on internal tools of the app, so an app update may stop progress from showing. When a round ends with the whole list done, the chip shows a green ✓; if items are still open (for example, Claude stopped to ask you something), it shows an amber ⏸ and Shion doesn't say it's all done
 - Click a finished chip to dismiss it, or use **Clear all** when it appears. Click **+N** to see the rest. A waiting Claude Code chip can bring its permission or checkpoint panel to the front. For a plan awaiting review, click the chip to dismiss the reminder.
 - Turn chips on or off under right-click → **Settings** → **Show task chips**. **Status only (hide details)** hides task content.
 
@@ -141,7 +141,7 @@ She doesn't read your code, doesn't go online, and doesn't chat with the AI on y
 
 ## Install
 
-1. Download `Shion-3.5.0-win64.zip` from [Releases](../../releases)
+1. Download `Shion-3.5.1-win64.zip` from [Releases](../../releases)
 2. Extract it to a **permanent location**, e.g. `D:\Apps\Shion` (if you move it later, reconnect: for Claude Code use right-click → **AI connections** → **Claude Code** → **Connect / inspect configuration**; for Claude Desktop chat, disconnect first, then connect)
 3. Run `Shion.exe`
 4. On first launch Shion asks whether to connect to Claude Code — click **Connect**

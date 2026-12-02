@@ -228,6 +228,7 @@ v5 可选字段 `time_speech`：`{"date": "2026-10-21", "spoken": ["time_noon"]}
   "praise_menu": ["收到！下次干活时我就转告～"],
   "claude_working": ["正在努力干活……", "嘘，别打扰它"],
   "claude_done": ["做完啦！去看看结果吧～", "任务完成～快去看看吧！"],
+  "claude_stopped_unfinished": ["它先停下来啦，清单还没做完哦～", "这一轮先到这儿～清单上还剩几项呢"],
   "plan_ready": ["计划写好啦，去看看吧～"],
   "wake": ["唔……早", "我才没有睡着"],
   "neglect_return": ["……你终于回来了。", "我还以为你不要我了"],
@@ -246,7 +247,7 @@ v5 可选字段 `time_speech`：`{"date": "2026-10-21", "spoken": ["time_noon"]}
 | `prompt` | UserPromptSubmit hook | 刷新“被理会”时间 |
 | `working` | PreToolUse hook | 进入 working（已经在 working 时不重复说话），记下在执行的工具 |
 | `tool_done` | PostToolUse hook（放行后）；PostToolUseFailure 的 Esc 中断 | 工具执行完，不说话 |
-| `stop` | Stop hook | 退出 working → 播放 done 3 秒 + claude_done 台词，claude_tasks +1。**例外**：这个会话的这一轮刚被诗音结束（立即中断、检查点拿到 stop 即 `work_stopped`、`pause_timeout`）时，紧接着的那次 Stop 按 work_stopped 处理：不加 claude_tasks、不显示 done、不说完成台词、不催、最近活动不记“做完了”，菜单仍提供“继续”；该会话再来 `prompt` 时这个标记作废 |
+| `stop` | Stop hook | 退出 working → 播放 done 3 秒 + claude_done 台词，claude_tasks +1。这个会话的任务清单还有没完成的项时改说 `claude_stopped_unfinished`（3.5.1，三语各 4 条，优先级同 claude_done），其余不变。**例外**：这个会话的这一轮刚被诗音结束（立即中断、检查点拿到 stop 即 `work_stopped`、`pause_timeout`）时，紧接着的那次 Stop 按 work_stopped 处理：不加 claude_tasks、不显示 done、不说完成台词、不催、最近活动不记“做完了”，菜单仍提供“继续”；该会话再来 `prompt` 时这个标记作废 |
 | `plan_ready` | ExitPlanMode 的 PermissionRequest hook | 高优先级气泡“计划写好啦，去看看吧～”并跳一下；退出 working，不弹授权面板、不计完成任务 |
 | `notification` | Notification hook | 气泡提示“有事情等你确认哦”（只有终端版会触发）。`detail` 是官方字段 `notification_type`；为 `idle_prompt`（CC 回复完约 60 秒用户没输入）时，清掉这个会话的“工具在执行中”和 working（在提问框上按 Esc 等情况 CC 不发 PostToolUse / Stop），并收起这个会话还挂着的授权面板 |
 | `react` | 预留（目前没有调用方） | `detail` 是表情名，临时切换到该表情 3 秒 |
@@ -404,6 +405,7 @@ v5 可选字段 `time_speech`：`{"date": "2026-10-21", "spoken": ["time_noon"]}
 
 - 默认在诗音身旁显示 Claude Code、Claude 桌面版聊天和 ChatGPT（Codex）的任务状态。等待项为黄色，工作中使用蓝点，完成使用绿色勾。按等待、工作中、完成分组，同组按开始时间排序。前四项直接显示，剩余项由 `+N` 展开。
 - 桌面端清单收到 `wrap_up` 时（3.5 改）：没有待开始（`pending`）的步骤才全部打钩；还有就保持原样，因为模型中途结束一轮（等后台任务、停下问用户）也会调用它。已知局限：停在最后一步时中途收尾仍显示全部完成；做完了但没逐步推进清单时只显示部分完成。
+- 未完成标记（3.5.1）：一轮结束（Stop，不是诗音结束的）时会话有清单（task / plan 都算）且还有没完成的项，完成项的绿色勾换成琥珀色 ⏸（`#E0A050`，两条竖线，线宽同勾，上下沿对齐进度数字），悬停在第一行后加“这一轮已结束，清单还剩 n 项”（n 取 Stop 那一刻）。它仍是完成项（`status == "done"`，只多一个 `unfinished` 计数）：点掉、全部清除、排序、最多八个都一样；下一轮开始照常回到工作中。没有清单或清单全部完成时照旧绿色勾。
 - Claude Code 以会话 ID 区分，旧 hook 的空 ID 统一显示为 Claude Code。工作标签优先展示当前工具的动作和目标，其次是本轮提示词摘要，悬停可看完整文案和会话名。等待项包括待授权、停在检查点和计划待确认。诗音主动结束的轮次不计入完成。
 - Claude 桌面版聊天根据既有通知展示工作、等待和完成。ChatGPT 按观察到的轮次更新标签，暂不确定的授权请求以等待提示显示，断线和中断的轮次不显示为完成。
 - 点击完成项可点掉，三个及以上完成项时出现“全部清除”。最多保留八个完成项，重启清空。新的工作轮次可以复用该会话的标签。点击授权或检查点等待项会前移相关面板，授权仍按队首顺序处理。计划待确认可以点掉，Claude 聊天和 ChatGPT 的等待项提示返回对应客户端。
