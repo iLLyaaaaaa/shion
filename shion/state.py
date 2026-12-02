@@ -106,9 +106,6 @@ class Config:
     idle_expression_for: timedelta = timedelta(seconds=2)
     pat_affection: int = 1
     praise_affection: int = 3
-    snack_affection: int = 2
-    snack_limit: int = 5
-    eating_for: timedelta = timedelta(seconds=2)
 
     @classmethod
     def debug(cls) -> "Config":
@@ -283,6 +280,7 @@ class SaveData:
     language: Optional[str] = None  # None = 还没选过，首次启动时跟随系统语言
     fixed_expression: Optional[str] = None
     activity_level: str = "normal"
+    # 3.6.0 起不再使用；只为兼容旧存档原样读写（降级回 3.5.1 也不坏档）。
     snacks: dict = field(default_factory=lambda: {"date": "", "count": 0})
     release_to_taskbar: bool = False
     always_on_top: bool = True
@@ -382,7 +380,7 @@ class SaveData:
             talks = daily.get("talks")
             d.affection_daily = {
                 "date": daily["date"], "pat": _int(daily.get("pat"), 0),
-                "snack": _int(daily.get("snack"), 0), "open": min(_int(daily.get("open"), 0), 1),
+                "open": min(_int(daily.get("open"), 0), 1),
                 "talks": sorted({s for s in talks if isinstance(s, str) and s}) if isinstance(talks, list) else [],
             }
         d.feedback_queue = _feedback_items(raw.get("feedback_queue"))
@@ -563,7 +561,6 @@ class PetState:
         self._menu_sleep = False
         self._resting = False
         self._resting_auto = False
-        self._eating_until: Optional[datetime] = None
         if self.save.schema_version < SAVE_VERSION:
             self.save.schema_version = SAVE_VERSION
             self._changed(now)
@@ -576,12 +573,11 @@ class PetState:
             self._changed(now)
         self._roll_stats(now)
         if self.affection is not None:
-            # 配置暂时失效时旧逻辑仍记摸头/零食；恢复后也不能重新领取这些额度。
+            # 配置暂时失效时旧逻辑仍记摸头；恢复后也不能重新领取这个额度。
             daily = self.save.affection_daily
-            for source, observed in (("pat", self.save.stats["pats"]), ("snack", self.save.snacks["count"])):
-                if observed > daily[source]:
-                    daily[source] = observed
-                    self._changed(now)
+            if self.save.stats["pats"] > daily["pat"]:
+                daily["pat"] = self.save.stats["pats"]
+                self._changed(now)
             # 初始化/恢复配置时只建立基线，不发升级事件。
             level = self.affection.level(self.save.affection)
             if self.save.affection_level != level:
@@ -601,8 +597,6 @@ class PetState:
             return self.save.fixed_expression
         if self._manual and now < self._manual[1]:
             return self._manual[0]
-        if self._eating_until is not None:
-            return "happy"
         if self._temp and now < self._temp[1]:
             return self._temp[0]
         if self.observed_working:
@@ -650,7 +644,6 @@ class PetState:
         return (
             not self._dragging and not self.is_working(now) and not self.observed_working
             and not self.paused and self.current(now) not in ("desk", "sleep", "slump", "collapse")
-            and self._eating_until is None
             and not self.save.fixed_expression and not self._is_asleep(now)
             and not (self._manual and now < self._manual[1])
             and not (self._temp and now < self._temp[1])
@@ -711,13 +704,6 @@ class PetState:
         reactions: list[Reaction] = []
         if self._resting_auto and self._neglect_level(now) != 1:
             self._resting = self._resting_auto = False
-        if self._eating_until is not None and now >= self._eating_until:
-            self._eating_until = None
-            if self.save.snacks["count"] < self.snack_limit:
-                self.save.snacks["count"] += 1
-                weekly_count(self.save.weekly_stats, now, "snacks")
-                reactions.extend(self.gain_affection("snack", now))
-                self._changed(now)
         if self._temp and now >= self._temp[1]:
             self._temp = None
         for key in [k for k, sess in self._sessions.items() if not sess.active(now, self.config)]:
@@ -741,21 +727,6 @@ class PetState:
         reactions = self._touch(now, attend=False)
         self._log_state(now)
         return reactions
-
-    @property
-    def eating(self) -> bool:
-        return self._eating_until is not None
-
-    def start_snack(self, now: datetime) -> bool:
-        self._roll_stats(now)
-        if self.eating or self.save.snacks["count"] >= self.snack_limit:
-            return False
-        self._touch(now, attend=True)  # 回应由菜单提供，不另说唤醒台词
-        self._eating_until = now + self.config.eating_for
-        return True
-
-    def cancel_snack(self) -> None:
-        self._eating_until = None
 
     def menu_talk(self, now: datetime, expression: Optional[str] = None, sleep: bool = False) -> None:
         self._touch(now, attend=True)
@@ -1019,20 +990,17 @@ class PetState:
         if self.save.time_speech.get("date") != today:
             self.save.time_speech = {"date": today, "spoken": []}
             self._changed(now)
-        if self.save.snacks.get("date") != today:
-            self.save.snacks = {"date": today, "count": 0}
-            self._changed(now)
         if self.save.stats.get("date") != today:
             self.save.stats = {"date": today, "pats": 0, "claude_tasks": 0}
             self._changed(now)
         if self.affection is not None:
             daily = self.save.affection_daily
             if daily.get("date") != today:
-                # 旧存档已有当天摸头/喂食记录，不重复发放额度。
+                # 旧存档已有当天摸头记录，不重复发放额度。
                 migrating = not daily
                 self.save.affection_daily = {
                     "date": today, "pat": self.save.stats["pats"] if migrating else 0,
-                    "snack": self.save.snacks["count"], "open": 0, "talks": [],
+                    "open": 0, "talks": [],
                 }
                 self._changed(now)
 
@@ -1040,15 +1008,11 @@ class PetState:
     def affection_level(self) -> int | None:
         return self.affection.level(self.save.affection) if self.affection is not None else None
 
-    @property
-    def snack_limit(self) -> int:
-        return self.affection.daily["snack"]["limit"] if self.affection else self.config.snack_limit
-
     def gain_affection(self, source: str, now: datetime, ident: str = "") -> list[Reaction]:
         """成功完成的获取入口；返回至多一次升级事件，不从查询中发奖励。"""
         self._roll_stats(now)
         if self.affection is None:
-            amount = {"pat": self.config.pat_affection, "snack": self.config.snack_affection}.get(source, 0)
+            amount = {"pat": self.config.pat_affection}.get(source, 0)
         else:
             rule = self.affection.daily[source]
             daily = self.save.affection_daily
@@ -1076,7 +1040,7 @@ class PetState:
             return 0
         daily, rules = self.save.affection_daily, self.affection.daily
         total = sum(max(0, rules[s]["limit"] - daily[s]) * rules[s]["amount"]
-                    for s in ("pat", "snack", "open"))
+                    for s in ("pat", "open"))
         return total + len(set(talk_ids) - set(daily["talks"])) * rules["talk"]["amount"]
 
     def _changed(self, now: datetime) -> None:

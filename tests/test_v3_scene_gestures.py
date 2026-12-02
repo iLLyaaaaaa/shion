@@ -274,17 +274,13 @@ def test_rubbing_the_body_never_tickles(qapp, scene_window, state):  # noqa: F81
 # ---- 锚点 ----
 @pytest.mark.parametrize("height", [160, 260, 320])
 @pytest.mark.parametrize("state", SCENE_STATES)
-def test_head_and_mouth_anchors_come_from_the_scene_and_stay_in_the_window(qapp, scene_window, state, height):  # noqa: F811
+def test_head_anchor_comes_from_the_scene_and_stay_in_the_window(qapp, scene_window, state, height):  # noqa: F811
     w, t, _ = scene_window(state, height)
     scene = w._v3_scenes[state]
     head = w.mapFromGlobal(w.head_anchor())
-    mouth = w.mapFromGlobal(w.mouth_anchor())
     ex, ey = scene_px(w, scene, *scene.head_top)
     assert abs(head.x() - ex) <= 1 and abs(head.y() - (ey + w._sh * 0.04)) <= 1.5
-    mx, my = scene_px(w, scene, *scene.mouth)
-    assert abs(mouth.x() - mx) <= 1 and abs(mouth.y() - my) <= 1
     assert 0 <= head.x() <= w.width() and 0 <= head.y() <= w.height()
-    assert head.y() < mouth.y()                               # 头顶在嘴上方
     top = min(y for y in range(w.height()) for x in range(0, w.width(), 2)
               if w.mask().contains(QPoint(x, y)))
     assert head.y() <= top + 0.2 * w.height()                 # 离角色最高处不远（不飘在空中）

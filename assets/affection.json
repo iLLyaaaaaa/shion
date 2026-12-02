@@ -82,10 +82,6 @@
       "amount": 1,
       "limit": 20
     },
-    "snack": {
-      "amount": 2,
-      "limit": 5
-    },
     "talk": {
       "amount": 1,
       "limit": 1

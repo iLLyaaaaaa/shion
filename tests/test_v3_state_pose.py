@@ -79,15 +79,6 @@ def test_dizzy_circle_eases_in_from_rest():
     assert max(abs(b - a) for a, b in zip(xs, xs[1:])) < 1.0
 
 
-def test_chewing_only_while_eating():
-    m = StateMotion(seed=4)
-    m.chew(0.0, 2.0)
-    ys = [m.sample("happy", i / 60).head_y for i in range(120)]
-    assert max(ys) > 2.5
-    assert m.sample("happy", 2.01) == REST_POSE
-    assert m.busy("happy", 1.0) and not m.busy("happy", 2.01)
-
-
 def test_apply_keeps_the_head_on_the_neck_when_compressed():
     from v3proto.animation import Pose
     out = StatePose(compress=.02, head_y=5).apply(Pose())
@@ -150,42 +141,6 @@ def test_interaction_fades_the_state_pose_out_and_back(qapp):
     w._v3_animator.release_tickle(now=w._v3_animator.clock)
     run(w, t, 3.0)
     assert w._v3_pose_weight == 1
-    w.close()
-
-
-def test_mouth_anchor_sits_on_the_face_and_follows_the_head(qapp):
-    w, t = make(qapp, 200, 1.5)
-    w.set_state("idle", animate=False)
-    run(w, t, .3)
-    x, y, bw, bh = w.body_rect()
-    m = w.mouth_anchor()
-    assert abs(m.x() - (x + bw / 2)) < bw * .1
-    assert y + bh * .3 < m.y() < y + bh * .55
-    w.set_state("slump", animate=False)   # collapse 是整图姿势（S9），嘴部锚点见 test_v3_scene_window
-    run(w, t, 1.0)
-    assert w.mouth_anchor().y() > m.y()  # 低头后嘴更低
-    w.close()
-
-
-def test_v2_mouth_anchor_unchanged(qapp):
-    """父类的嘴部锚点（V3 在没有 rig 数据时的回退）仍是 V2 时代的比例位置。"""
-    from shion.effects import MOUTH_FRACTION
-    from shion.pet_window import PetWindow as Base
-    from shion.v3_window import V3PetWindow as PetWindow
-    w = PetWindow(autostart=False, debug=False)
-    x, y, bw, bh = w.body_rect()
-    assert Base.mouth_anchor(w) == QPoint(x + bw // 2, y + round(bh * MOUTH_FRACTION))
-    w.start_chewing(2.0)  # V2 什么也不做
-    w.close()
-
-
-def test_chewing_nods_the_head(qapp):
-    w, t = make(qapp, 200, 1.5)
-    w.set_state("happy", animate=False)
-    run(w, t, .5)
-    w.start_chewing(1.0)
-    ys = [p.head_y for _, p in run(w, t, .9)]
-    assert max(ys) - min(ys) > 2
     w.close()
 
 

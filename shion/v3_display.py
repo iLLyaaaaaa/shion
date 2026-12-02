@@ -286,8 +286,6 @@ YAWN_RISE, YAWN_HOLD, YAWN_FALL = 0.7, 1.0, 0.8
 YAWN_STRETCH = StatePose(head_y=-8, compress=-.015, arm=8)
 DIZZY_PERIOD = 1.0
 DIZZY_RADIUS = (6.0, 4.0)          # 头部画圈的横、竖半径（rig 像素）
-CHEW_HZ = 3.0
-CHEW_DEPTH = 3.0
 
 
 def _bump(p: float) -> float:
@@ -309,7 +307,6 @@ class StateMotion:
         self.since = 0.0
         self.next_event = math.inf
         self.event_at = -math.inf
-        self.chew_until = -math.inf
         self.working_nod = True  # 工作小动作在演时关掉周期点头
 
     def _interval(self, state: str):
@@ -322,12 +319,6 @@ class StateMotion:
         self.event_at = -math.inf
         interval = self._interval(state)
         self.next_event = now + self.rng.uniform(*interval) if interval else math.inf
-
-    def chew(self, now: float, seconds: float) -> None:
-        self.chew_until = now + seconds
-
-    def chewing(self, now: float) -> bool:
-        return now < self.chew_until
 
     def _episode_length(self) -> float:
         return WORKING_NOD_DURATION if self.state == "working" else YAWN_RISE + YAWN_HOLD + YAWN_FALL
@@ -355,13 +346,11 @@ class StateMotion:
             r = _smooth01((now - self.since) / 0.5)
             out = StatePose(head_x=DIZZY_RADIUS[0] * math.sin(a) * r,
                             head_y=DIZZY_RADIUS[1] * (1 - math.cos(a)) * r)
-        if self.chewing(now):
-            out = out + StatePose(head_y=CHEW_DEPTH * (0.5 - 0.5 * math.cos(math.tau * CHEW_HZ * now)))
         return out
 
     def busy(self, state: str, now: float) -> bool:
         """此刻有周期动作在动（用来临时提到 30 FPS）。"""
-        if state == "dizzy" or self.chewing(now):
+        if state == "dizzy":
             return True
         if state == "yawn" or (state == "working" and self.working_nod):
             elapsed = now - self.event_at

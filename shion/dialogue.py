@@ -16,9 +16,7 @@ class DialoguePanel(QWidget):
         super().__init__()
         self.content, self.lines = content, lines
         self._family = font_family
-        self.page = "talks"
         self.keyboard_ready = False
-        self.busy = False
         self.level = None
         self._body = (0, 0, 100, 100)
         self._choices = {}
@@ -35,8 +33,7 @@ class DialoguePanel(QWidget):
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(10, 8, 10, 8)
 
-    def open(self, body, busy=False):
-        self.page, self.busy = "talks", busy
+    def open(self, body):
         self.keyboard_ready = False
         self._body = body
         self.refresh()
@@ -76,21 +73,12 @@ class DialoguePanel(QWidget):
             if number is not None and enabled:
                 self._choices[number] = (kind, ident)
 
-        label("> " + ui("dialogue_snacks" if self.page == "snacks" else "menu_talk"))
-        if self.page == "talks":
-            button(1, ui("dialogue_snacks"), "page", "snacks", bool(self.content.visible("snacks", self.level)) and not self.busy)
-            entries, start = self.content.visible("talks", self.level), 2
-        else:
-            entries, start = self.content.visible("snacks", self.level), 1
-        if not entries or self.page == "talks" and not self.content.visible("snacks", self.level):
+        label("> " + ui("menu_talk"))
+        entries = self.content.visible("talks", self.level)
+        if not entries:
             label(ui("dialogue_unavailable"))
-        for number, entry in enumerate(entries, start):
-            button(number, localized(entry.name, lang), self.page, entry.id,
-                   not (self.page == "snacks" and self.busy))
-        if self.busy:
-            label(ui("dialogue_eating"))
-        if self.page == "snacks":
-            button(0, ui("dialogue_back"), "page", "talks")
+        for number, entry in enumerate(entries, 1):
+            button(number, localized(entry.name, lang), "talks", entry.id)
         button(None, ui("dialogue_close"), "close", "")
         label(ui("dialogue_hint"))
         self._layout.activate()
@@ -146,10 +134,7 @@ class DialoguePanel(QWidget):
             event.ignore()
 
     def _choose(self, kind, ident):
-        if kind == "page":
-            self.page = ident
-            self.refresh()
-        elif kind == "close":
+        if kind == "close":
             self.hide()
         else:
             self.hide()

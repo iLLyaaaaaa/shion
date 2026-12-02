@@ -76,7 +76,7 @@ def load_rules(path: Path = AFFECTION_PATH) -> AffectionRules | None:
         if thresholds[0] != 0 or any(a >= b for a, b in zip(thresholds, thresholds[1:])):
             raise ValueError("阈值必须从零严格递增")
         daily = {}
-        for source in ("pat", "snack", "talk", "open"):
+        for source in ("pat", "talk", "open"):  # 配置里多出来的键（如旧的 snack）直接忽略
             item = raw["daily"][source]
             daily[source] = {"amount": integer(item["amount"], 1), "limit": integer(item["limit"], 1)}
         # talk/open 的一次性语义不能被配置变成无限次。

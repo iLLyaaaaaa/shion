@@ -616,12 +616,9 @@
     "act_start": "セッション開始",
     "act_error_plain": "エラー",
     "menu_talk": "ふれあい",
-    "dialogue_snacks": "おやつをあげる",
-    "dialogue_back": "戻る",
     "dialogue_close": "閉じる",
     "dialogue_hint": "このウィンドウをクリック後、数字キーで選択・Escで閉じる",
     "dialogue_unavailable": "コンテンツを読み込めません",
-    "dialogue_eating": "おやつを食べているよ……",
     "affection_status": "{name} · Lv.{level} · {progress}\n今日あと {remaining} 好感度を獲得できるよ",
     "affection_progress": "次のレベルまで {current}/{target}",
     "affection_max": "最高レベル"

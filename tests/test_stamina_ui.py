@@ -36,13 +36,12 @@ def test_quota_down_does_not_settle_authorization_and_stands_for_panel(env):
     assert '额度' not in e.ctl.status_text()
 
 
-@pytest.mark.parametrize('protection', ['drag','fixed','manual','eating','paused','working'])
+@pytest.mark.parametrize('protection', ['drag','fixed','manual','paused','working'])
 def test_stamina_yields_to_every_protected_state(env,protection):
     e=env
     if protection=='drag': e.state._dragging=True
     elif protection=='fixed': e.data.fixed_expression='proud'
     elif protection=='manual': e.state._manual=('dizzy',e.now+timedelta(seconds=30))
-    elif protection=='eating': e.state._eating_until=e.now+timedelta(seconds=30)
     elif protection=='paused': e.state.paused=True
     elif protection=='working': e.state.claude_event('prompt',None,e.now,'work')
     before=e.state.current(e.now)

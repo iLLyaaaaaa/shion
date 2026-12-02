@@ -24,7 +24,7 @@ from shion.chat_activity import ChatActivity
 from shion.activity import ActivityLog, describe, make_entry, parse_working
 from shion.bubble import BubbleWindow
 from shion.behavior import IDLE_EXPRESSIONS, IDLE_EXPRESSION_WEIGHTS, IdleBehavior, NEGLECT_DESK_CHANCE
-from shion.effects import HeartOverlay, CrumbOverlay
+from shion.effects import HeartOverlay
 from shion.dialogue import DialoguePanel
 from shion.menu_content import MenuContent, localized
 from shion.lines import Lines
@@ -134,7 +134,6 @@ class PetController(QObject):
         self._input_panel: Optional[InputPanel] = None
         self._perm_panel: Optional[PermissionPanel] = None
         self._dialogue: Optional[DialoguePanel] = None
-        self._crumbs: Optional[CrumbOverlay] = None
         self._about: Optional[QMessageBox] = None
         self.connection = HookConnection()
         self.desktop_connection = ChatConnection(scheduler.path.parent)
@@ -229,7 +228,7 @@ class PetController(QObject):
         if self.v2.core.enabled:
             self.v2.refresh(claude_working=self.state.is_working(now), permissions=self.hub.permissions.pending())
             cur = self.v2.sprite(cur, protected=(cur == "drag" or self.state.paused
-                or bool(self.state.save.fixed_expression) or self.state.eating))
+                or bool(self.state.save.fixed_expression)))
         if cur == "neglect1" and not self._neglect_checked:
             self._neglect_checked = True
             if self._rng.random() < NEGLECT_DESK_CHANCE:
@@ -477,11 +476,8 @@ class PetController(QObject):
             if not self._try_time_speech():
                 self.say_key("idle_talk")
         self.scheduler.poll(now)
-        if self._crumbs is not None and self._crumbs.isVisible():
-            self._crumbs.follow(self._mouth_anchor())
         if self._dialogue is not None and self._dialogue.isVisible() and (
-                self._dialogue.busy != self.state.eating or self._dialogue.level != self.state.affection_level):
-            self._dialogue.busy = self.state.eating
+                self._dialogue.level != self.state.affection_level):
             self._dialogue.level = self.state.affection_level
             self._dialogue.refresh()
 
@@ -597,8 +593,6 @@ class PetController(QObject):
             self._perm_panel.follow(self.window.body_rect())
         if self._dialogue is not None and self._dialogue.isVisible():
             self._dialogue.follow(self.window.body_rect())
-        if self._crumbs is not None and self._crumbs.isVisible():
-            self._crumbs.follow(self._mouth_anchor())
         if self._connection_panel is not None and self._connection_panel.isVisible():
             self._connection_panel.follow(self.window.body_rect())
         if self._health_panel is not None and self._health_panel.isVisible():
@@ -937,7 +931,7 @@ class PetController(QObject):
         self._try_time_speech()
 
     def _pet_windows(self):
-        return (self.window, self.bubble, self.overlay, self._crumbs,
+        return (self.window, self.bubble, self.overlay,
                 self.window._pause_badge, self.window._fps_overlay, self.window._sleep_z,
                 self.window._work_dots,
                 self._checkpoint, self._task_chips)
@@ -1807,15 +1801,14 @@ class PetController(QObject):
             self._weekly_window.deleteLater()
             self._weekly_window = None
         self._foreground.stop()
-        self.state.cancel_snack()
-        for panel in (self._perm_panel, self._input_panel, self._dialogue, self._crumbs, self._connection_panel,
+        for panel in (self._perm_panel, self._input_panel, self._dialogue, self._connection_panel,
                       self._observation_hint, self._checkpoint, self._task_chips, self._health_panel):
             if panel is not None:
                 panel.hide()
                 panel.setParent(None)
                 panel.deleteLater()
         self._perm_panel = self._input_panel = None
-        self._dialogue = self._crumbs = None
+        self._dialogue = None
         self._connection_panel = None
         self._observation_hint = None
         self._checkpoint = self._task_chips = None
@@ -1832,8 +1825,7 @@ class PetController(QObject):
             self._weekly_window.hide()
         self._foreground.stop()
         self.window.stop_motion()
-        self.state.cancel_snack()
-        for panel in (self._dialogue, self._crumbs, self._connection_panel, self._observation_hint,
+        for panel in (self._dialogue, self._connection_panel, self._observation_hint,
                       self._health_panel):
             if panel is not None:
                 panel.hide()
@@ -1923,7 +1915,7 @@ class PetController(QObject):
         pending = self.limits.pending
         state = self.state
         if (pending is None or not self.hub.link_enabled or self._menu_open
-                or state._dragging or state.save.fixed_expression or state.eating
+                or state._dragging or state.save.fixed_expression
                 or state.paused or state.is_working(now) or state.observed_working
                 or state._is_asleep(now)
                 or (state._manual and now < state._manual[1]) or (state._temp and now < state._temp[1])
@@ -2282,9 +2274,6 @@ class PetController(QObject):
             self._health_offer = True
 
     # ------------------------------------------------------------ 菜单
-    def _mouth_anchor(self) -> QPoint:
-        return self.window.mouth_anchor()
-
     def open_dialogue(self) -> None:
         if self.hub.permissions.pending():
             return
@@ -2295,39 +2284,22 @@ class PetController(QObject):
             self._dialogue = DialoguePanel(self.menu_content, self.lines, family)
             self._dialogue.chosen.connect(self.choose_dialogue)
         self._dialogue.level = self.state.affection_level
-        self._dialogue.open(self.window.body_rect(), busy=self.state.eating)
+        self._dialogue.open(self.window.body_rect())
 
     def choose_dialogue(self, kind: str, ident: str) -> None:
-        if kind not in ("snacks", "talks"):
+        if kind != "talks":
             return
         item = self.menu_content.find(kind, ident)
         if item is None or item not in self.menu_content.visible(kind, self.state.affection_level):
             return
         now = self._now()
-        if kind == "snacks":
-            if self.state.eating:
-                return
-            if not self.state.start_snack(now):
-                self.state.menu_talk(now)
-                self.say_text(localized(self.menu_content.full, self.lines.lang),
-                              priority=Priority.MEDIUM, category="snack_full")
-                self.sync()
-                return
-            self.window.stop_motion()
-            if self._crumbs is None:
-                self._crumbs = CrumbOverlay(clock=self.window.monotonic_time, autostart=self._autostart)
-                set_topmost(self._crumbs, self.state.save.always_on_top)
-            self._crumbs.start(self._mouth_anchor(), self.state.save.window["height"],
-                               self.state.config.eating_for.total_seconds())
-            self.window.start_chewing(self.state.config.eating_for.total_seconds())
         response = item.responses[0]
         if not self.state.save.bubble_muted and self._speech.allows(
                 self.window.monotonic_time(), Priority.MEDIUM, "dialogue"):
             response = self.menu_content.pick(kind, item, self.lines.lang)
             self.say_text(localized(response.text, self.lines.lang), priority=Priority.MEDIUM, category="dialogue")
-        if kind == "talks":
-            self.state.menu_talk(now, response.expression, sleep=item.action == "sleep")
-            self.react(self.state.gain_affection("talk", now, item.id))
+        self.state.menu_talk(now, response.expression, sleep=item.action == "sleep")
+        self.react(self.state.gain_affection("talk", now, item.id))
         self.sync()
         self._try_time_speech()
 

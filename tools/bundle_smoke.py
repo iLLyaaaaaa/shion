@@ -462,7 +462,7 @@ def check_bundle(bundle: Path, evidence: Path, expected_version: str) -> dict:
                   for name in ("focus", "thinking", "success", "failure", "tilt")],
                 ("work-thinking-right", ["--work-motion", "thinking", "--side", "right"]),
                 *[(name, ["--state", name]) for name in ("yawn", "slump", "collapse", "cheer")],
-                ("snacks", ["--panel", "snacks", "--lang", "ja"]),
+                ("dialogue", ["--panel", "dialogue", "--lang", "ja"]),
                 *[(f"connection-{lang}", ["--panel", "connection", "--with-pet", "--lang", lang])
                   for lang in ("zh", "en", "ja")],
                 ("icons", ["--icon-preview"]),

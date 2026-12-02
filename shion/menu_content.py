@@ -41,8 +41,6 @@ class MenuContent:
     def __init__(self, directory: Path = MENU_DIR, rng: random.Random | None = None):
         self._rng = rng or random.Random()
         self._last: dict[tuple[str, str, str], int] = {}
-        self.full: dict[str, str] = {}
-        self.snacks = self._load(Path(directory) / "snacks.json", "snacks")
         self.talks = self._load(Path(directory) / "talks.json", "talks")
 
     def _load(self, path: Path, kind: str) -> tuple[MenuItem, ...]:
@@ -50,10 +48,6 @@ class MenuContent:
             raw = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(raw, dict) or type(raw.get("schema_version")) is not int or raw["schema_version"] != 1:
                 raise ValueError("不支持的菜单格式版本")
-            if kind == "snacks":
-                self.full = translations(raw.get("full_response"))
-                if "zh" not in self.full:
-                    raise ValueError("缺少吃饱回应")
             if not isinstance(raw.get("items"), list):
                 raise ValueError("items 必须是列表")
         except (OSError, ValueError) as exc:
@@ -68,7 +62,7 @@ class MenuContent:
                 if not isinstance(ident, str) or not ident.strip() or ident in seen or "zh" not in name:
                     raise ValueError("无效或重复 id / 缺少中文名称")
                 action = item.get("action")
-                if action not in (None, "sleep") or kind == "snacks" and action is not None:
+                if action not in (None, "sleep"):
                     raise ValueError("未知动作")
                 responses = []
                 if not isinstance(item.get("responses"), list):
@@ -92,11 +86,14 @@ class MenuContent:
                 log.warning("跳过菜单条目 %s：%s", path, exc)
         return tuple(out)
 
+    def _items(self, kind: str) -> tuple[MenuItem, ...]:
+        return self.talks if kind == "talks" else ()
+
     def find(self, kind: str, ident: str) -> MenuItem | None:
-        return next((i for i in (self.snacks if kind == "snacks" else self.talks) if i.id == ident), None)
+        return next((i for i in self._items(kind) if i.id == ident), None)
 
     def visible(self, kind: str, level: int | None) -> tuple[MenuItem, ...]:
-        items = self.snacks if kind == "snacks" else self.talks
+        items = self._items(kind)
         # 等级配置失效时不过滤，回到旧菜单行为。
         return tuple(i for i in items if level is None or i.min_level <= level)
 

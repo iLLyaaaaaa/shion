@@ -614,12 +614,9 @@
     "act_start": "Started a session",
     "act_error_plain": "Error",
     "menu_talk": "Interact",
-    "dialogue_snacks": "Give a snack",
-    "dialogue_back": "Back",
     "dialogue_close": "Close",
     "dialogue_hint": "Click this window to use number keys; Esc closes",
     "dialogue_unavailable": "Content unavailable",
-    "dialogue_eating": "Enjoying a snack…",
     "affection_status": "{name} · Lv.{level} · {progress}\nAffection still available today: {remaining}",
     "affection_progress": "Next level: {current}/{target}",
     "affection_max": "Max level"

@@ -3,7 +3,7 @@
 python -m tools.v3_state_preview [--height 260] [--auto 8]
 
 不连 Claude、不读写存档、不开端口。诗音窗口里照常可以捏脸、摸头、敲头、挠痒、拎脸颊。
-面板：点状态名切换（带 V2 的切换过渡）；“喂零食”= 点头咀嚼 2 秒；关掉面板即退出。
+面板：点状态名切换（带 V2 的切换过渡）；关掉面板即退出。
 --auto N：每 N 秒自动切到下一个状态。
 """
 from __future__ import annotations
@@ -48,9 +48,6 @@ def main(argv=None):
         b.clicked.connect(lambda _=False, i=i: show(i))
         grid.addWidget(b, i // 4, i % 4)
         buttons[name] = b
-    chew = QPushButton("喂零食（点头咀嚼 2 秒）")
-    chew.clicked.connect(lambda: win.start_chewing(2.0))
-    grid.addWidget(chew, len(STATES) // 4 + 1, 0, 1, 4)
 
     avail = QGuiApplication.primaryScreen().availableGeometry()
     win.move(avail.center().x() - win.width() // 2, avail.bottom() - win.height())

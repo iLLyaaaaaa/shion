@@ -799,7 +799,7 @@ def render_snapshot_panel(kind: str, text: str = "git status", lang: str = "zh",
         family = {"zh": "Microsoft YaHei UI", "en": "Cascadia Mono", "ja": "Yu Gothic UI"}[lang]
     body = (400, 400, 100, 100)
     scene_pet = None
-    if (with_pet and kind != "eating") or kind == "budget":
+    if with_pet or kind == "budget":
         scene_pet = V3PetWindow(autostart=False, debug=False, **(
             {"height": 260, "clock": lambda: 100.0, "rng": random.Random(42), "pixel_ratio": scale}
             if fixed_scene else {}))
@@ -807,26 +807,7 @@ def render_snapshot_panel(kind: str, text: str = "git status", lang: str = "zh",
             scene_pet.setAttribute(Qt.WA_DontShowOnScreen)
         scene_pet.move(body[0] - MARGIN_X, body[1] - MARGIN_TOP)
         body = scene_pet.body_rect()
-    if kind == "eating":
-        from shion.effects import CrumbOverlay
-        win = V3PetWindow(autostart=False, debug=False)
-        win.set_state("happy", animate=False)
-        img = win.render_frame()
-        t = [100.0]
-        panel = CrumbOverlay(clock=lambda: t[0], autostart=False)
-        panel.start(win.head_anchor(), 200)
-        for elapsed in (0.16, 0.32, 0.35):
-            t[0] = 100.0 + elapsed
-            panel.tick()
-        crumbs = QImage(panel.size(), QImage.Format_ARGB32_Premultiplied)
-        crumbs.fill(0)
-        panel.render(crumbs)
-        p = QPainter(img)
-        mouth = win.mapFromGlobal(win.mouth_anchor())  # rig 嘴部
-        p.drawImage(mouth.x() - panel.SIZE // 2, mouth.y() - 40, crumbs)
-        p.end()
-        win.close()
-    elif kind == "budget":
+    if kind == "budget":
         from shion.badge import CheckpointPanel, checkpoint_budget_texts
         from shion.remote import BudgetPause
         from shion.weekly_ui import ensure_fonts
@@ -839,13 +820,11 @@ def render_snapshot_panel(kind: str, text: str = "git status", lang: str = "zh",
         panel.present([("snapshot", "Claude Code")], {**checkpoint_budget_texts(lines), "end": ui("checkpoint_end")},
                       budgets={"snapshot": (BudgetPause(10_200_000, 10_000_000), False)})
         img = panel.grab().toImage()
-    elif kind in ("dialogue", "snacks"):
+    elif kind == "dialogue":
         from shion.dialogue import DialoguePanel
         from shion.menu_content import MenuContent
         panel = DialoguePanel(MenuContent(), lines, family)
         panel.open(body)
-        if kind == "snacks":
-            panel._choose("page", "snacks")
         img = panel.grab().toImage()
     elif kind == "connection-conflict":
         panel = ConnectionPanel(family)

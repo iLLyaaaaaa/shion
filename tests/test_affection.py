@@ -52,13 +52,6 @@ def test_daily_caps_restart_and_new_date(rules, tmp_path):
     for ident in ("a", "a", "b", "b"):
         state.gain_affection("talk", T0, ident)
     assert state.save.affection == 24
-    for i in range(5):
-        now = T0 + timedelta(seconds=i * 3)
-        assert state.start_snack(now)
-        assert state.tick(now + timedelta(seconds=1.999)) == []
-        state.tick(now + timedelta(seconds=2))
-    assert state.save.affection == 34
-    assert not state.start_snack(T0 + timedelta(seconds=20))
     assert state.affection_remaining(T0, ("a", "b")) == 0
     path = tmp_path / "state.json"
     save(path, state.save)
@@ -67,61 +60,37 @@ def test_daily_caps_restart_and_new_date(rules, tmp_path):
     again.pat(T0)
     again.gain_affection("open", T0)
     again.gain_affection("talk", T0, "a")
-    assert again.save.affection == 34
+    assert again.save.affection == 24
     tomorrow = T0 + timedelta(days=1)
     again.tick(tomorrow)
-    assert again.affection_remaining(tomorrow, ("a", "b")) == 34
-    assert again.save.stats["pats"] == 0 and again.save.snacks["count"] == 0
+    assert again.affection_remaining(tomorrow, ("a", "b")) == 24
+    assert again.save.stats["pats"] == 0
     again.gain_affection("open", tomorrow)
     again.gain_affection("talk", tomorrow, "a")
     again.pat(tomorrow)
-    assert again.save.affection == 38
+    assert again.save.affection == 28
 
 
-def test_migrating_today_counts_existing_pats_and_snacks(rules):
+def test_migrating_today_counts_existing_pats(rules):
     data = SaveData.from_dict({"schema_version": 4, "affection": 101,
-        "stats": {"date": T0.date().isoformat(), "pats": 100, "claude_tasks": 7},
-        "snacks": {"date": T0.date().isoformat(), "count": 4}})
+        "stats": {"date": T0.date().isoformat(), "pats": 100, "claude_tasks": 7}})
     state = make(rules, data=data)
-    assert state.affection_remaining(T0, []) == 4  # 零食一次 +2，首次打开 +2
+    assert state.affection_remaining(T0, []) == 2  # 摸头额度已用完，只剩首次打开 +2
     state.pat(T0)
     assert state.save.affection == 101 and state.save.stats["pats"] == 101
-    assert state.start_snack(T0)
-    state.tick(T0 + timedelta(seconds=2))
-    assert state.save.affection == 103
 
 
 def test_migrating_old_date_does_not_consume_today(rules):
-    data = SaveData.from_dict({"stats": {"date": "2020-01-01", "pats": 200},
-                               "snacks": {"date": "2020-01-01", "count": 5}})
+    data = SaveData.from_dict({"stats": {"date": "2020-01-01", "pats": 200}})
     state = make(rules, data=data)
-    assert state.affection_remaining(T0, []) == 32
+    assert state.affection_remaining(T0, []) == 22
 
 
-def test_midnight_snack_counts_only_on_completion_and_cancel_never_rewards(rules):
-    now = T0.replace(hour=23, minute=59, second=59)
-    state = make(rules, now=now)
-    assert state.start_snack(now)
-    state.tick(now + timedelta(seconds=2))
-    assert state.save.affection == 2
-    assert state.save.affection_daily["snack"] == 1
-    assert state.save.affection_daily["date"] == (now + timedelta(days=1)).date().isoformat()
-    state.tick(now + timedelta(seconds=30))
-    assert state.save.affection == 2
-    assert state.start_snack(now + timedelta(seconds=31))
-    state.cancel_snack()
-    state.tick(now + timedelta(seconds=40))
-    assert state.save.affection == 2 and state.save.snacks["count"] == 1
-
-
-@pytest.mark.parametrize("source,points", [("pat", 49), ("snack", 48), ("talk", 199), ("open", 499)])
+@pytest.mark.parametrize("source,points", [("pat", 49), ("talk", 199), ("open", 499)])
 def test_each_source_upgrades_once_and_survives_restart(rules, tmp_path, source, points):
     state = make(rules, points)
     if source == "pat":
         reactions = state.pat(T0)
-    elif source == "snack":
-        state.start_snack(T0)
-        reactions = state.tick(T0 + timedelta(seconds=2))
     else:
         reactions = state.gain_affection(source, T0, "a")
     upgrades = [r for r in reactions if r.kind == "level_up"]
@@ -179,11 +148,9 @@ def test_scaled_random_cutoffs(rules, factor):
 def test_menu_unlocks(level):
     content = MenuContent()
     ids = {i.id for i in content.visible("talks", level)}
-    snacks = {i.id for i in content.visible("snacks", level)}
     assert ("stay_with_me" in ids) == (level is None or level >= 2)
     assert ("listen_to_me" in ids) == (level is None or level >= 3)
     assert ("stay_together" in ids) == (level is None or level >= 5)
-    assert ("shared_chocolate" in snacks) == (level is None or level >= 4)
 
 
 @pytest.mark.parametrize("invalid", [0, -1, 6, True, "2", None, [], {}])
@@ -243,7 +210,7 @@ def test_malformed_level_config_falls_back(tmp_path, field, value):
 
 
 @pytest.mark.parametrize("section,field,value", [("pat", "amount", True), ("pat", "limit", 0),
-    ("snack", "amount", -2), ("snack", "limit", "5"), ("talk", "limit", 2), ("open", "limit", 2)])
+    ("talk", "limit", 2), ("open", "limit", 2)])
 def test_malformed_daily_config_falls_back(tmp_path, section, field, value):
     raw = json.loads(AFFECTION_PATH.read_text(encoding="utf-8"))
     raw["daily"][section][field] = value
@@ -254,11 +221,11 @@ def test_malformed_daily_config_falls_back(tmp_path, section, field, value):
 
 def test_corrupt_saved_fields_are_sanitized_and_recalculated(rules):
     data = SaveData.from_dict({"affection": 500, "affection_level": True,
-        "affection_daily": {"date": T0.date().isoformat(), "pat": True, "snack": -1,
+        "affection_daily": {"date": T0.date().isoformat(), "pat": True,
                             "open": "yes", "talks": ["a", "a", "", 3, {}]}})
     state = make(rules, data=data)
     assert state.affection_level == data.affection_level == 4
-    assert data.affection_daily == {"date": T0.date().isoformat(), "pat": 0, "snack": 0, "open": 0, "talks": ["a"]}
+    assert data.affection_daily == {"date": T0.date().isoformat(), "pat": 0, "open": 0, "talks": ["a"]}
 
 
 def test_disabled_then_repaired_config_retains_points_and_no_upgrade_replay(rules):

@@ -103,7 +103,7 @@ def test_status_level_progress_remaining_and_max(qapp, tmp_path, lang, points):
         else:
             interval = env.state.affection.levels[level].threshold - env.state.affection.levels[level - 1].threshold
             assert f"0/{interval}" in text
-        expected = 32 + len(env.ctl.menu_content.visible("talks", level))
+        expected = 22 + len(env.ctl.menu_content.visible("talks", level))
         assert str(expected) in text
         env.ctl.greet_startup(False)
         assert env.state.affection_remaining(env.now, [i.id for i in env.ctl.menu_content.visible("talks", level)]) == expected - 2
@@ -111,14 +111,13 @@ def test_status_level_progress_remaining_and_max(qapp, tmp_path, lang, points):
         env.close()
 
 
-def test_locked_selection_cannot_award_or_start_eating_and_numbers_have_no_gaps(active):
+def test_locked_selection_cannot_award_and_numbers_have_no_gaps(active):
     for ident in ("stay_with_me", "listen_to_me", "stay_together"):
         active.ctl.choose_dialogue("talks", ident)
-    active.ctl.choose_dialogue("snacks", "shared_chocolate")
-    assert active.data.affection == 0 and not active.state.eating and not active.said
+    assert active.data.affection == 0 and not active.said
     active.ctl.open_dialogue()
     panel = active.ctl._dialogue
-    assert sorted(panel._choices) == [1, 2, 3, 4]
+    assert sorted(panel._choices) == [1, 2, 3]
     labels = [w.text() for w in panel.findChildren(QPushButton) if not w.isHidden()]
     assert not any("陪我一下" in text or "听我说说" in text for text in labels)
 
@@ -136,36 +135,6 @@ def test_open_menu_refreshes_after_unlock_and_deduplicates_dialogue_rewards(qapp
         env.ctl.choose_dialogue("talks", "headpat")
         assert env.data.affection == 52
         assert env.data.stats["pats"] == 1 and not env.data.feedback_queue
-    finally:
-        env.close()
-
-
-def test_snack_completion_upgrades_once_through_controller(qapp, tmp_path):
-    env = Env(tmp_path, SaveData(affection=48), affection=load_rules())
-    try:
-        env.data.activity_level = "quiet"
-        env.ctl.choose_dialogue("snacks", "cookie")
-        assert env.data.affection == 48
-        env.advance(2)
-        assert env.data.affection == 50 and env.data.affection_level == 2
-        assert env.said[-1] == env.state.affection.levels[1].upgrade["zh"]
-        count = len(env.said)
-        env.advance(2)
-        assert len(env.said) == count
-    finally:
-        env.close()
-
-
-def test_upgrade_remains_visible_when_nudge_is_due_on_same_tick(qapp, tmp_path):
-    env = Env(tmp_path, SaveData(affection=48), affection=load_rules())
-    try:
-        env.data.activity_level = "quiet"
-        env.state.claude_event("stop", None, env.now)
-        env.advance(298)
-        env.ctl.choose_dialogue("snacks", "cookie")
-        env.advance(2)
-        assert env.said[-1] == env.state.affection.levels[1].upgrade["zh"]
-        assert env.ctl._speech.priority == Priority.HIGH
     finally:
         env.close()
 

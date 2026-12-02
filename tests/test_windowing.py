@@ -81,7 +81,6 @@ def test_late_created_effects_badge_and_dialogs_follow_separate_policies(env):
     env.ctl.set_always_on_top(False)
     env.win.show()
     env.win.set_paused_badge(True)
-    env.ctl.choose_dialogue("snacks", env.ctl.menu_content.snacks[0].id)
     env.ctl.open_bad_feedback()
     env.ctl.open_dialogue()
     rid = env.ctl.hub.permissions.open("Bash", "echo ok")
@@ -89,7 +88,7 @@ def test_late_created_effects_badge_and_dialogs_follow_separate_policies(env):
     assert env.ctl._perm_panel.request_id == rid
     for on in (False, True, False):
         env.ctl.set_always_on_top(on)
-        for w in (env.win._pause_badge, env.ctl._crumbs, env.overlay):
+        for w in (env.win._pause_badge, env.overlay):
             assert bool(w.windowFlags() & Qt.WindowStaysOnTopHint) == on
         for w in (env.ctl._input_panel, env.ctl._dialogue, env.ctl._perm_panel):
             assert w.windowFlags() & Qt.WindowStaysOnTopHint
@@ -214,7 +213,7 @@ def test_about_uses_version_and_is_topmost_beside_pet(env):
     assert QGuiApplication.primaryScreen().availableGeometry().contains(rect)
 
 
-@pytest.mark.parametrize("kind", ["input", "permission", "dialogue", "snacks", "about"])
+@pytest.mark.parametrize("kind", ["input", "permission", "dialogue", "about"])
 def test_scene_snapshot_contains_pet_and_panel(qapp, tmp_path, kind):
     from shion.app import snapshot_panel
     out = tmp_path / f"{kind}.png"

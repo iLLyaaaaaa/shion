@@ -58,7 +58,6 @@ SWAY_DEGREES = 2.0  # 轻摆满幅（原型默认值）
 LEAD = 0.07  # 秒：眨眼、轻摆开始前提前提速
 POSE_EASE_TAU = 0.12  # 秒：状态姿态切换的缓动时间常数（约 0.35 秒到位）
 SCENE_CACHE = 6  # scene 图像缓存：三个 scene × 两种尺寸/DPR
-MOUTH_RIG = (529.0, 588.5)  # rig 坐标：neutral 嘴部区域中心（rig.json expression_sources.neutral.regions.mouth）
 
 _RIGS: dict[str, object] = {}
 # 测试可换成同步执行器；None 表示共用的后台线程
@@ -965,30 +964,6 @@ class V3PetWindow(PetWindow):
         anchor = self.head_anchor()
         top = QPoint(anchor.x(), anchor.y() - round(self._sh * 0.04))
         self._work_dots.place(top, figure / BASE_FIGURE, self._v3_side)
-
-    def start_chewing(self, seconds: float) -> None:
-        """喂零食：点头咀嚼 seconds 秒。"""
-        self._v3_motion.chew(self._clock(), seconds)
-
-    def mouth_anchor(self) -> QPoint:
-        """嘴部中心（全局坐标）：跟随低头、点头和 V2 的压扁/倾斜/跳跃。"""
-        got = self._v3_scene_active()
-        if got is not None:
-            local = self._v3_scene_local(got[0], got[0].mouth)
-            return self.mapToGlobal(QPoint(round(local.x()), round(local.y())))
-        f = getattr(self, "_frame", None)
-        pose = self._v3_pose
-        if f is None or pose is None:
-            return super().mouth_anchor()
-        from v3proto.motion import pivot_matrix, translation
-        head = translation(pose.head_x, pose.head_y) @ pivot_matrix(self._v3_rig.pivots["neck"], pose.head_roll)
-        rx, ry, _ = head @ np.array([MOUTH_RIG[0], MOUTH_RIG[1], 1.0])
-        foot_x, foot_y = self._v3_rig.v3_foot
-        s = self._v3_scale
-        gap = self._height * V2_FOOT_GAP_RATIO
-        local = QPointF((rx - foot_x) * s, (ry - foot_y) * s - gap)
-        p = self._v3_transform(f).map(local)
-        return self.mapToGlobal(QPoint(round(p.x()), round(p.y())))
 
     def v3_sleep_z_anchor(self, state: str):
         """睡觉 Z 的出发点（全局坐标）。只有床上睡（bed）的姿势变体有自己的锚点；其余返回 None，走 V2 的。"""

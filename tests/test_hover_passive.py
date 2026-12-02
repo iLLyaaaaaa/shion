@@ -32,7 +32,7 @@ def hover(w):
 
 SCENARIOS = [
     "sleep", "night", "bed", "goodnight", "desk", "auto_desk", "neglect1", "neglect2",
-    "working", "paused", "temporary", "idle_expression", "snack",
+    "working", "paused", "temporary", "idle_expression",
     "jump", "auto_jump",
 ] + ["fixed_" + name for name in EXPRESSIONS]
 
@@ -67,9 +67,6 @@ def prepare(e, scenario):
         e.win.patted.emit()
     elif scenario == "idle_expression":
         e.state.idle_expression("happy", e.now)
-        e.ctl.sync()
-    elif scenario == "snack":
-        assert e.state.start_snack(e.now)
         e.ctl.sync()
     else:
         automatic = scenario.startswith("auto_")

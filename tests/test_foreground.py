@@ -563,7 +563,7 @@ def test_native_controlled_group_z_order_without_changing_real_foreground(qapp):
     if not F._native_windows():
         pytest.skip("requires native Windows Qt")
     from shion.bubble import BubbleWindow
-    from shion.effects import CrumbOverlay, HeartOverlay
+    from shion.effects import HeartOverlay
     from shion.v3_window import V3PetWindow as PetWindow
     from shion.windowing import set_topmost
 
@@ -573,10 +573,9 @@ def test_native_controlled_group_z_order_without_changing_real_foreground(qapp):
     pet = PetWindow(autostart=False, debug=True)
     bubble = BubbleWindow(autostart=False)
     heart = HeartOverlay(autostart=False)
-    crumbs = CrumbOverlay(autostart=False)
     pet.set_state("sleep", animate=False)
     pet.set_paused_badge(True)
-    windows = [pet, bubble, heart, crumbs, pet._pause_badge, pet._fps_overlay, pet._sleep_z]
+    windows = [pet, bubble, heart, pet._pause_badge, pet._fps_overlay, pet._sleep_z]
     api = F._Win32ForegroundApi()
     before = api.foreground()
 
