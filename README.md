@@ -141,14 +141,14 @@ She doesn't read your code, doesn't go online, and doesn't chat with the AI on y
 
 ## Install
 
-1. Download `Shion-3.5.1-win64.zip` from [Releases](../../releases)
+1. Download `Shion-3.6.0-win64.zip` from [Releases](../../releases)
 2. Extract it to a **permanent location**, e.g. `D:\Apps\Shion` (if you move it later, reconnect: for Claude Code use right-click → **AI connections** → **Claude Code** → **Connect / inspect configuration**; for Claude Desktop chat, disconnect first, then connect)
 3. Run `Shion.exe`
 4. On first launch Shion asks whether to connect to Claude Code — click **Connect**
 
 No Python required.
 
-**Upgrading from an older version**: your save data, affection and settings carry over. Extract **over the original folder** and neither Claude Code nor Claude Desktop chat needs reconnecting; extract to a **new folder** and you need to reconnect both from Shion (for Claude Desktop chat, disconnect first, then connect; see below). Once the new version shows as connected, you can delete the old folder. **Upgrading from 3.3 or earlier to 3.4**: the new version listens to extra hook events for task progress, so the Claude Code connection has to be written once more even when you extract over the original folder. After startup Shion offers **Reconnect**; one click does it (changes are merged and backed up). You can also click **Reconnect** under Claude Code in the right-click menu.
+**Upgrading from an older version**: your save data, affection and settings carry over. Extract **over the original folder** and neither Claude Code nor Claude Desktop chat needs reconnecting; extract to a **new folder** and you need to reconnect both from Shion (for Claude Desktop chat, disconnect first, then connect; see below). Once the new version shows as connected, you can delete the old folder. **Upgrading from 3.3 or earlier to 3.4**: the new version listens to extra hook events for task progress, so the Claude Code connection has to be written once more even when you extract over the original folder. After startup Shion offers **Reconnect**; one click does it (changes are merged and backed up). You can also click **Reconnect** under Claude Code in the right-click menu. **Running from source and upgrading to 3.6**: the hook command changed, so restart Shion and reconnect Claude Code once; the packaged version extracted over the original folder does not need this.
 
 > [!TIP]
 > If Windows SmartScreen says "Windows protected your PC", click **More info → Run anyway**. This warning can appear because the app is not code-signed.

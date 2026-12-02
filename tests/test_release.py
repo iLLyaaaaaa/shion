@@ -46,7 +46,7 @@ def test_application_identity_and_inherited_window_icons(qapp, monkeypatch):
     win = box = None
     try:
         assert app.run() == 0  # 在单实例检查处退出，不启动服务或访问存档。
-        assert qapp.applicationName() == "Shion" and qapp.applicationVersion() == __version__ == "3.5.1"
+        assert qapp.applicationName() == "Shion" and qapp.applicationVersion() == __version__
         icon = application_icon()
         assert sorted(s.width() for s in icon.availableSizes()) == sorted(ICON_SIZES)
         win, box = PetWindow(autostart=False), QMessageBox()
@@ -71,8 +71,9 @@ def test_windows_version_resource_round_trip():
 
     resource = VSVersionInfo()
     resource.fromRaw(windows_version_info().toRaw())
-    assert resource.ffi.fileVersionMS == resource.ffi.productVersionMS == (3 << 16 | 5)
-    assert resource.ffi.fileVersionLS == resource.ffi.productVersionLS == (1 << 16)  # 3.5.1 的补丁号在高 16 位
+    major, minor, patch = (int(part) for part in __version__.split("."))
+    assert resource.ffi.fileVersionMS == resource.ffi.productVersionMS == (major << 16 | minor)
+    assert resource.ffi.fileVersionLS == resource.ffi.productVersionLS == (patch << 16)  # 补丁号在高 16 位
     fields = {item.name: item.val for item in resource.kids[0].kids[0].kids}
     assert fields["ProductName"] == fields["FileDescription"] == "Shion"
     assert fields["CompanyName"] == "iLLyaaaaaa"
@@ -89,7 +90,7 @@ def test_zip_contains_exact_bundle_and_licenses_with_stable_bytes(tmp_path):
     (licenses / "assets/LICENSE").write_bytes(b"CC BY-NC 4.0")
     (licenses / "secret.env").write_bytes(b"must not be included")
     output = tmp_path / release_filename()
-    assert output.name == "Shion-3.5.1-win64.zip"
+    assert output.name == f"Shion-{__version__}-win64.zip"
     report = create_release_zip(bundle, output, licenses)
     before = output.read_bytes()
     with zipfile.ZipFile(output) as archive:
