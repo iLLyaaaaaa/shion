@@ -95,7 +95,7 @@ def _task_index(value) -> Optional[int]:
 
 
 def clean_task(value) -> Optional[dict]:
-    """tool_done 附带的任务清单变化（hook 的 task_update）。结构不对返回 None，只丢这个字段。
+    """task_update（旧 hook：tool_done）带的任务清单变化（hook 的 task_update）。结构不对返回 None，只丢这个字段。
 
     CLI：{"src": "task", "id", "status"}；桌面端：{"src": "plan", 可选 "items": [{"status", "title"?}…], "more",
     "advance": true, "done": [序号…], "start": 序号, "wrap": true}。不认识的键忽略。"""
@@ -211,7 +211,7 @@ def parse_meta(data: dict) -> Optional[dict]:
     agent_type = data.get("agent_type")
     if isinstance(agent_type, str) and AGENT_TYPE_RE.fullmatch(agent_type):
         meta["agent_type"] = agent_type
-    if data.get("type") == "tool_done":
+    if data.get("type") in ("task_update", "tool_done"):  # tool_done：3.5 及以前的 hook
         task = clean_task(data.get("task"))
         if task is not None:
             meta["task"] = task

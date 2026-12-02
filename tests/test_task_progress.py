@@ -370,3 +370,26 @@ def test_deleting_every_task_drops_the_list():
     board.note_task_update("s", "2", "completed")  # 迟到的事件忽略
     board.note_task_created("s", "3", "c")
     assert board._lists["s"].progress() == (0, 1)
+
+
+def test_task_update_event_changes_the_list_without_ending_a_tool(env):
+    """3.6 S3：清单变化在检查点之前单独到；不算工具结束、不触发小动作，同样遵守隐私模式。"""
+    ctl = env.ctl
+    ctl.handle_event("prompt", meta={"session": "u"})
+    ctl.handle_event("working", '{"tool": "other", "target": ""}', {"session": "u", "tool_id": "t"})
+    starts = ctl.state.tool_starts("u")
+    plan = {"src": "plan", "items": [{"status": "completed", "title": "甲"}, {"status": "in_progress", "title": "乙"}]}
+    fed = []
+    original, ctl._feed_work_motion = ctl._feed_work_motion, lambda *a, **k: fed.append(a)
+    ctl.handle_event("task_update", meta={"session": "u", "task": plan})
+    assert ctl._task_chips.view.all_chips[0].progress == "1/2"
+    assert ctl.state.tool_starts("u") == starts and starts and fed == []
+    ctl._feed_work_motion = original
+    ctl.handle_event("task_update", meta={"session": "u", "task": {"src": "plan", "advance": True}})
+    ctl.handle_event("work_stopped", meta={"session": "u"})
+    ctl.handle_event("stop", meta={"session": "u"})
+    assert ctl.task_board._lists["u"].progress() == (2, 2)
+    ctl.set_privacy(True)
+    ctl.handle_event("task_update", meta={"session": "u", "task": plan})
+    assert all(item[1] is None for item in ctl.task_board._lists["u"].items)
+    ctl.handle_event("task_update", meta={"session": "u"})  # 内容被清理掉：忽略

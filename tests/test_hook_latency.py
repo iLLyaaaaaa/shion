@@ -299,3 +299,52 @@ def test_ensure_running_probes_again_after_launch_even_if_breaker_tripped(monkey
     h.ensure_running()
     assert launched == [1]
     assert len(probes) >= 3  # 熔断没有把启动后的轮询变成空转
+
+
+# ------------------------------------------------------------ 3.6 S3：task_update 不拖慢 CC
+TASK_PAYLOAD = {"session_id": "s", "tool_name": "TaskUpdate", "tool_input": {"taskId": "1", "status": "completed"}}
+
+
+def test_task_update_is_skipped_when_shion_is_not_running(monkeypatch):
+    h = load_hook()
+    calls = forbid_network(h, monkeypatch)
+    monkeypatch.setattr(h, "shion_running", lambda: False)
+    monkeypatch.setattr(h, "post_tool_task", lambda data: calls.append("post_tool_task"))
+    t0 = time.monotonic()
+    assert run_main(h, monkeypatch, "PostToolUse", TASK_PAYLOAD) == b"" and calls == []
+    assert time.monotonic() - t0 < 0.2
+
+
+@pytest.mark.parametrize("token", [True, False])
+def test_task_update_gives_up_at_once_when_unreachable(monkeypatch, token):
+    """连不上：整个 hook 只试一次连接（熔断）；没有令牌：一次都不试。和普通工具的次数一样。"""
+    if token:
+        write_token(Path(os.environ["SHION_DATA_DIR"]), "a" * 64)
+    attempts = []
+
+    class Opener:
+        def open(self, req, timeout=None):
+            attempts.append(req.full_url)
+            raise urllib.error.URLError(ConnectionRefusedError())
+
+    for payload in (PAYLOADS["PostToolUse"], TASK_PAYLOAD):
+        h = load_hook()
+        attempts.clear()
+        monkeypatch.setattr(h, "shion_running", lambda: None)
+        monkeypatch.setattr(h, "find_cc_process", lambda *a, **k: None)
+        monkeypatch.setattr(h.urllib.request, "build_opener", lambda *a: Opener())
+        t0 = time.monotonic()
+        assert run_main(h, monkeypatch, "PostToolUse", payload) == b""
+        assert len(attempts) == (1 if token else 0)
+        assert time.monotonic() - t0 < 0.5
+
+
+def test_task_update_uses_the_ordinary_short_timeout(monkeypatch):
+    h = load_hook()
+    sent = []
+    monkeypatch.setattr(h, "shion_running", lambda: True)
+    monkeypatch.setattr(h, "find_cc_process", lambda *a, **k: None)
+    monkeypatch.setattr(h, "request", lambda path, payload=None, timeout=h.TIMEOUT: sent.append(
+        ((payload or {}).get("type"), timeout)) or None)
+    assert run_main(h, monkeypatch, "PostToolUse", TASK_PAYLOAD) == b""
+    assert ("task_update", h.TIMEOUT) in sent and h.TIMEOUT <= 0.5

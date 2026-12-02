@@ -6,7 +6,7 @@
 
 任务清单（只观察）：TaskCreated / TaskCompleted / SubagentStart / SubagentStop 只把 ID、标题、子代理 ID 发给诗音，
 永远不输出（它们的退出码 2 或决定 JSON 会取消任务、阻止完成或阻止子代理结束）。PostToolUse 遇到 TaskUpdate 和
-桌面端的清单工具时，把清单变化附在 tool_done 上发出，PostToolUse 的输出不变。
+桌面端的清单工具时，进检查点之前先用 task_update 发出清单变化，PostToolUse 的输出不变。
 
 停下/继续：PreToolUse 和 PostToolUse 两个检查点在用户点了“停下”时原地等，点“继续”或在 CC 里说话就放行；
 等满上限输出 continue=false 结束这一轮。诗音没开、连不上、出错一律放行。
@@ -524,7 +524,7 @@ def titles_allowed() -> bool:
 
 
 def task_update(tool_name, tool_input, with_titles: bool):
-    """PostToolUse 里的任务清单变化（附在 tool_done 上）。认不出、结构不对返回 None。
+    """PostToolUse 里的任务清单变化（用 task_update 发出）。认不出、结构不对返回 None。
     只取 ID、状态、序号和标题；不取描述、activeForm、recap 等其他内容。"""
     ti = tool_input if isinstance(tool_input, dict) else {}
     if tool_name == CLI_TASK_TOOLS["update"]:
@@ -566,7 +566,7 @@ def task_update(tool_name, tool_input, with_titles: bool):
 
 
 def fit_task(task: dict) -> dict:
-    """把清单压到请求体上限以内：先缩短、再去掉标题。超过上限的请求会被服务端整条拒收（连 tool_done 一起丢）。"""
+    """把清单压到请求体上限以内：先缩短、再去掉标题。超过上限的请求会被服务端整条拒收。"""
     def size(value) -> int:
         return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
     if size(task) <= TASK_PAYLOAD_MAX or "items" not in task:
@@ -607,7 +607,7 @@ def observe_payload(name: str, data: dict) -> dict:
 
 
 def post_tool_task(data: dict):
-    """PostToolUse 附带的任务清单变化；任何异常都当没有（不能影响 PostToolUse 原有的输出）。"""
+    """PostToolUse 的任务清单变化；任何异常都当没有（不能影响 PostToolUse 原有的输出）。"""
     try:
         tool = data.get("tool_name")
         if tool not in (CLI_TASK_TOOLS["update"], *DESKTOP_PLAN_TOOLS.values()):
@@ -679,13 +679,17 @@ def main() -> None:
     if can_launch:
         ensure_running()
     if name == "PostToolUse":
+        # 清单变化先单独发：工具已经执行过了，而下面的检查点可能结束这一轮、等到超时或被 CC 中断。
+        # 只发这一次（advance 重复会多推进一步）；诗音没开 / 连不上时和其他请求一样立即放弃
+        task = post_tool_task(data)
+        if task is not None:
+            request("/event", {"type": "task_update", **_session_field(data), "task": task})
         # 检查点：工具做完、开始写文字之前也能停住；继续以后才取反馈，停下时反馈留给下一次 UserPromptSubmit
         gate = pause_gate(pause_limit(), session=session, transcript_path=data.get("transcript_path"))
         if gate is not None:
             emit({"continue": False, "stopReason": gate[1]})
             return
-        task = post_tool_task(data)
-        request("/event", {"type": "tool_done", **meta, **({"task": task} if task is not None else {})})
+        request("/event", {"type": "tool_done", **meta})
         text = take_feedback(session)
         if text:
             emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}})

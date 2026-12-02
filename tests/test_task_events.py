@@ -200,14 +200,15 @@ def test_post_tool_use_output_is_byte_identical_to_an_ordinary_tool(env, payload
     assert json.loads(baseline[2][1])["continue"] is False
 
 
-def test_post_tool_use_attaches_the_task_change(env):
+def test_post_tool_use_sends_the_task_change_once(env):
     srv, events, _, tmp = env
     save(tmp, False)
     for payload in (TASK_UPDATE, PLAN_FIRST, PLAN_ADVANCE, WRAP_UP):
         run_hook("PostToolUse", srv.port, tmp, payload)
     tasks = [m.get("task") for t, _, m in events]
-    assert [t for t, _, _ in events] == ["tool_done"] * 4
-    assert tasks == [
+    assert [t for t, _, _ in events] == ["task_update", "tool_done"] * 4
+    assert tasks[1::2] == [None] * 4  # 只发一次
+    assert tasks[::2] == [
         {"src": "task", "id": "2", "status": "in_progress"},
         {"src": "plan", "items": [{"status": "in_progress", "title": "读取一个文件"},
                                   {"status": "pending", "title": "演示状态切换"},
@@ -263,7 +264,7 @@ def test_big_plans_fit_the_server_body_limit():
     h = load_hook()
     items = [{"content": "很长的标题" * 30, "status": "pending"} for _ in range(50)]
     task = h.fit_task(h.task_update("mcp__ccd_turn__update_plan", {"items": items}, True))
-    body = {"type": "tool_done", "session": "s" * 128, "tool_id": "t" * 128, "project": "p" * 64, "task": task}
+    body = {"type": "task_update", "session": "s" * 128, "task": task}
     assert len(json.dumps(body, ensure_ascii=False).encode("utf-8")) < 4096
     assert len(task["items"]) == 50
 
@@ -276,7 +277,10 @@ def test_parse_meta_drops_only_bad_task_fields():
     bad = {**base, "task_id": "x" * 65, "title": "t" * 81, "agent_id": "\x00", "agent_type": "有空格 的"}
     assert parse_meta(bad) == {"session": "s1"}
     assert parse_meta({**base, "task_id": 3, "title": ["x"], "agent_id": 5}) == {"session": "s1"}
-    # task 只在 tool_done 上认
+    # task 只在 task_update 和 tool_done（旧 hook）上认
+    change = {"src": "task", "id": "1", "status": "pending"}
+    for kind in ("task_update", "tool_done"):
+        assert parse_meta({"type": kind, "session": "s1", "task": change}) == {"session": "s1", "task": change}
     assert "task" not in parse_meta({**base, "task": {"src": "task", "id": "1", "status": "pending"}})
 
 
@@ -306,3 +310,35 @@ def test_bad_task_field_does_not_reject_the_event(env):
     with urllib.request.urlopen(req, timeout=5) as resp:
         assert resp.status == 200
     assert events == [("tool_done", None, {"session": "s1"})]
+
+
+# ------------------------------------------------------------------ 3.6 S3：在检查点结束的轮次也不丢清单变化
+CHANGES = [(TASK_UPDATE, {"src": "task", "id": "2", "status": "in_progress"}),
+           (PLAN_ADVANCE, {"src": "plan", "advance": True})]
+
+
+@pytest.mark.parametrize("payload,change", CHANGES)
+def test_change_is_kept_when_the_checkpoint_stops_the_turn(env, payload, change):
+    srv, events, _, tmp = env
+    srv.hub.request_interrupt(["s1"])
+    r = run_hook("PostToolUse", srv.port, tmp, payload)
+    assert json.loads(r.stdout)["continue"] is False
+    assert [m["task"] for _, _, m in events if "task" in m] == [change]
+    kinds = [t for t, _, _ in events]
+    assert "tool_done" not in kinds and kinds.index("task_update") < kinds.index("work_stopped")
+
+
+@pytest.mark.parametrize("payload,change", CHANGES)
+def test_change_is_kept_when_the_checkpoint_times_out(env, payload, change):
+    srv, events, _, tmp = env
+    link_port(srv.port, tmp)
+    srv.hub.pause("s1")
+    code = ("import sys; sys.path.insert(0, sys.argv.pop(1)); import shion_hook as h; "
+            "h.pause_limit = lambda: 0.2; h.main()")
+    e = {**os.environ, "SHION_PORT": str(srv.port), "SHION_DATA_DIR": str(tmp)}
+    r = subprocess.run([sys.executable, "-c", code, str(HOOK.parent), "PostToolUse"],
+                       input=json.dumps(payload).encode(), capture_output=True, env=e, timeout=30)
+    assert json.loads(r.stdout)["continue"] is False, r.stderr
+    assert [m["task"] for _, _, m in events if "task" in m] == [change]
+    kinds = [t for t, _, _ in events]
+    assert kinds.index("task_update") < kinds.index("pause_timeout")

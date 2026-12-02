@@ -61,7 +61,7 @@ STALE_PAUSE_GRACE = timedelta(minutes=30)  # 和工具最长保持时间一致�
 
 TICK_MS = 100
 ACTIVITY_REPEAT = timedelta(seconds=3)  # 同一句“在干什么”这么久内不重复弹
-TASK_EVENT_TYPES = ("task_created", "task_done", "subagent_start", "subagent_stop")  # 3.4 只观察的 hook 事件
+TASK_EVENT_TYPES = ("task_created", "task_done", "task_update", "subagent_start", "subagent_stop")  # 只观察的 hook 事件
 ROOT = Path(__file__).resolve().parent.parent
 CONTINUE_SEND_TIMEOUT_MS = 10_000
 
@@ -255,6 +255,17 @@ class PetController(QObject):
         if cur != self.window.sprite_name:
             self.window.set_state(cur)
         self._sync_task_chips(now)
+
+    def _note_task_change(self, session: Optional[str], change) -> None:
+        """hook 报来的任务清单变化（server.clean_task 清理过）；隐私模式下不留标题。"""
+        if not isinstance(change, dict):
+            return
+        if change.get("src") == "task":
+            self.task_board.note_task_update(session, change.get("id"), change.get("status"))
+            return
+        if self.state.save.privacy_mode and "items" in change:
+            change = {**change, "items": [{"status": item.get("status")} for item in change["items"]]}
+        self.task_board.note_plan(session, change)
 
     def _sync_task_chips(self, now: datetime) -> None:
         ledger = self.chatgpt.ledger if self.chatgpt is not None else None
@@ -1055,21 +1066,15 @@ class PetController(QObject):
                 board.note_task_created(session, meta.get("task_id"), title)
             elif etype == "task_done":
                 board.note_task_done(session, meta.get("task_id"))
+            elif etype == "task_update":
+                self._note_task_change(session, meta.get("task"))
             else:
                 board.note_subagent(session, meta.get("agent_id"), meta.get("agent_type"),
                                     started=etype == "subagent_start")
             self._sync_task_chips(self._now())
             return
-        task_change = meta.get("task")
-        if isinstance(task_change, dict):
-            # tool_done 附带的清单变化：工具已经在 CC 里执行了，不管后面怎么改写事件都要记上
-            if task_change.get("src") == "task":
-                self.task_board.note_task_update(session, task_change.get("id"), task_change.get("status"))
-            else:
-                if self.state.save.privacy_mode and "items" in task_change:
-                    task_change = {**task_change, "items": [{"status": item.get("status")}
-                                                            for item in task_change["items"]]}
-                self.task_board.note_plan(session, task_change)
+        # 旧 hook 把清单变化附在 tool_done 上：工具已经执行了，不管后面怎么改写事件都要记上
+        self._note_task_change(session, meta.get("task"))
         if etype == "budget_pause":
             hold = self.hub.budget_pauses().get(session)
             already_shown = self._checkpoint is not None and self._checkpoint.daily_hold is hold and hold is not None
