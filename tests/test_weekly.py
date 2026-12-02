@@ -564,7 +564,7 @@ EXPECTED_TITLES = {
     'gold': ('cheer', '这周的 token 一口一口全吃光啦，好能吃！'),
     'approval': ('done', '批准、批准、再批准——手速真快呢'),
     'hands_off': ('idle', '活全丢给 AI 干，自己去摸鱼了吧？哼，诗音都看见了'),
-    'treats': ('happy', '零食和摸头都收到啦……诗音才、才没有很开心！'),
+    'treats': ('happy', '这周被摸了好多次头……诗音才、才没有很开心！'),
     'quiet': ('slump', '这周很悠闲嘛……偶尔休息一下也不错'),
     'partner': ('done', '这周也一起走过来了，辛苦啦！'),
 }
@@ -591,6 +591,21 @@ def test_titles_have_new_comments_sprites_and_no_product_name():
     assert 'claude' not in blob.lower()
 
 
+@pytest.mark.parametrize('pats,expected', [(49, False), (50, True)])
+def test_head_pat_title_looks_only_at_pats(pats, expected):
+    from shion.weekly import title_for
+    names = {'zh': '摸头达人', 'en': 'Head-Pat Champion', 'ja': 'なでなで名人'}
+    comments = {'zh': '这周被摸了好多次头……诗音才、才没有很开心！',
+                'en': "So many head pats this week... n-not that Shion's happy or anything!",
+                'ja': '今週はなでなでいっぱい……べ、別に嬉しくないもん！'}
+    for lang in ('zh', 'en', 'ja'):
+        title = title_for({'pats': pats, 'snacks': 99}, lang)  # old snack counts never matter
+        assert (title['name'] == names[lang]) == expected
+        if expected:
+            assert title['comment'] == comments[lang] and title['sprite'] == 'happy'
+            assert 'claude' not in (title['name'] + title['comment']).lower()
+
+
 def test_active_days_and_daily_average_use_elapsed_days():
     start = date(2026, 11, 2)
     usage = usage_for(start, [100, 0, 300, 0, 0, 0, 0])
@@ -614,7 +629,7 @@ def test_stats_always_show_token_items_and_counters_only_when_recorded(qapp, mon
     seen.clear()
     render_card(report(start, {str(start): {'tasks': 3, 'pats': 2}}, usage_for(start, [10 ** 6] * 6 + [0]), today=TODAY))
     texts = [t for _, t in seen]
-    assert ui('weekly_tasks') in texts and ui('weekly_snacks') in texts and ui('weekly_latest_label') in texts
+    assert ui('weekly_tasks') in texts and ui('weekly_chip_pats') in texts and ui('weekly_latest_label') in texts
 
 
 def capture_boxes(monkeypatch):
@@ -679,7 +694,7 @@ def draws(monkeypatch):
 
 def finished_card(lang='zh', **changes):
     start = date(2026, 10, 26)
-    stats = {str(start + timedelta(days=i)): dict(tasks=3, seconds=3600, approvals=4, denials=1, pats=2, snacks=1)
+    stats = {str(start + timedelta(days=i)): dict(tasks=3, seconds=3600, approvals=4, denials=1, pats=2)
              for i in range(7)}
     usage = {'days': {str(start + timedelta(days=i)): {'claude-sonnet-5-5': {'0': dict(zip(FIELDS, (
         10, 20000 + i * 1000, 5, 5, 1000000 * (i + 1))))}} for i in range(7)}, 'activity': {str(start): 1301}}
@@ -832,7 +847,7 @@ def test_counter_cards_appear_only_when_shion_recorded_something(qapp, draws):
     ui = Lines('en').ui
     render_card(finished_card('en'))
     keys = ['weekly_chip_tasks', 'weekly_chip_hours', 'weekly_chip_approvals', 'weekly_chip_denials',
-            'weekly_chip_pats', 'weekly_chip_snacks']
+            'weekly_chip_pats']
     chips = [draws.one(ui(k))['geom'] for k in keys]
     assert len({round(c.y()) for c in chips}) == 1 and chips == sorted(chips, key=lambda c: c.x())
     assert chips[0].y() > draws.one(ui('weekly_active_days'))['geom'].y()
@@ -886,7 +901,7 @@ def test_footer_has_link_left_and_name_right_and_link_follows_branding_switch(qa
 def crowded_cards(lang):
     start = date(2026, 10, 26)
     stats = {str(start + timedelta(days=i)): dict(tasks=12, seconds=7000, approvals=88, denials=3, pats=61,
-                                                  snacks=40, seven_day_peak=96) for i in range(7)}
+                                                  seven_day_peak=96) for i in range(7)}
     usage = {'days': {str(start + timedelta(days=i)): {
         'claude-sonnet-5-5': {'0': dict(zip(FIELDS, (25000, 900000 + i * 2000000, 40000, 5000, 200000000 + i * 90000000)))},
         'claude-haiku-9-9': {'0': dict.fromkeys(FIELDS, 1000)}} for i in range(7)}, 'activity': {str(start): 1301}}
@@ -1011,8 +1026,7 @@ def test_english_labels_are_uppercase_and_estimate_wording(qapp, draws):
     ui = Lines('en').ui
     labels = ['weekly_title_label', 'weekly_total', 'weekly_output', 'weekly_price_label', 'weekly_daily_avg',
               'weekly_active_days', 'weekly_latest_label', 'weekly_peak', 'weekly_chart', 'weekly_chip_tasks',
-              'weekly_chip_hours', 'weekly_chip_approvals', 'weekly_chip_denials', 'weekly_chip_pats',
-              'weekly_chip_snacks']
+              'weekly_chip_hours', 'weekly_chip_approvals', 'weekly_chip_denials', 'weekly_chip_pats']
     assert all(ui(k).isupper() for k in labels), [ui(k) for k in labels if not ui(k).isupper()]
     assert ui('weekly_peak') == 'HARDEST DAY' and ui('weekly_estimate') == 'Estimate only'
     assert ui('weekly_partial').startswith('Estimate only')

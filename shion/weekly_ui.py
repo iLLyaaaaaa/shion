@@ -299,9 +299,9 @@ def paint_card(painter, data, branding=True):
     if data.get('has_stats', True):
         chips = [('weekly_chip_tasks', str(totals['tasks'])), ('weekly_chip_hours', f"{totals['seconds'] / 3600:.1f} h"),
                  ('weekly_chip_approvals', str(totals['approvals'])), ('weekly_chip_denials', str(totals['denials'])),
-                 ('weekly_chip_pats', str(totals['pats'])), ('weekly_chip_snacks', str(totals['snacks']))]
+                 ('weekly_chip_pats', str(totals['pats']))]
         gap = 14
-        chip_w = (1072 - 5 * gap) / 6
+        chip_w = (1072 - (len(chips) - 1) * gap) / len(chips)
         for i, (key, value) in enumerate(chips):
             x = 64 + i * (chip_w + gap)
             box(x, y, chip_w, 104)

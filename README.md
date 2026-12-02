@@ -72,7 +72,7 @@ She doesn't read your code, doesn't go online, and doesn't chat with the AI on y
 
 ### Shion Weekly
 - Right-click → **Shion Weekly**. It opens last week by default; switch to **This week** in the window. On the first launch each Monday, Shion holds up the report to let you know
-- The card shows a weekly title, Claude Code total and output tokens, a tokens-per-day chart, active days, latest activity, and what Shion counted herself: tasks finished, working time, approvals / denials, head pats and treats
+- The card shows a weekly title, Claude Code total and output tokens, a tokens-per-day chart, active days, latest activity, and what Shion counted herself: tasks finished, working time, approvals / denials, and head pats
 - **API price estimate**: based on Anthropic's published standard API prices (price table as of 2026-11-02). For reference only; subscriptions are not billed this way
 - If a 7-day quota was received, the card also shows this week's peak 7-day quota (that percentage includes chat and all other usage)
 - **Save image** or **Copy to clipboard**. Under right-click → **Settings** you can turn off **Usage statistics** or **Show project link on weekly card**
@@ -95,10 +95,10 @@ She doesn't read your code, doesn't go online, and doesn't chat with the AI on y
 - **Cheek pinch**: pinch a cheek and pull sideways; she puffs it out and bounces back on release, and gets sulky if you pinch repeatedly. **Pinch her cheek and pull up to pick her up and move her** (dragging her body does nothing): she stays where you drop her, a hard fling or dropping her on the taskbar makes her fall, and shaking her makes her dizzy. A hint appears once, about 10 seconds after first launch
 - Her cheek puffs out toward the side away from the screen edge she is near: put her down on the other half of the screen and she blinks and switches sides
 - While Claude works she holds a laptop and nods now and then
-- Open **Talk → Give a snack**, or pick a preset conversation (no AI model involved)
+- Open **Talk** and pick a preset conversation (no AI model involved)
 - **Actions**: **Jump**, **Go to bed**, or **Rest at the desk**
 - Time-aware greetings: asks about breakfast in the morning, tells you to sleep late at night
-- **Affection**: grows slowly through headpats, snacks and talks; five levels unlock new talks, snacks and lines
+- **Affection**: grows slowly through headpats and talks; five levels unlock new talks and lines
 - 中文 / English / 日本語
 
 <table>

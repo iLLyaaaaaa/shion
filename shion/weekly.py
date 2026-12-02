@@ -8,7 +8,7 @@ from shion.limits import number
 from shion.usage import FIELDS, SYNTHETIC, Pricing, model_tokens
 
 ROOT = Path(__file__).resolve().parents[1]
-COUNTERS = ('tasks', 'seconds', 'approvals', 'denials', 'pats', 'snacks')
+COUNTERS = ('tasks', 'seconds', 'approvals', 'denials', 'pats')  # old saves may still carry 'snacks'; it is ignored
 MODEL_FAMILY = r'opus|sonnet|haiku|fable|mythos'
 MODEL_VERSION = r'[0-9]{1,2}(?:-[0-9]{1,2})?'
 
@@ -182,7 +182,7 @@ def report(start, stats, usage, lang='zh', enabled=True, pricing=None, today=Non
 def preview(lang='zh', enabled=True):
     start = date(2026, 10, 19)
     stats = {str(start + timedelta(days=i)): dict(tasks=i + 1, seconds=3500 + i * 500,
-              approvals=4, denials=1, pats=3, snacks=2) for i in range(7)}
+              approvals=4, denials=1, pats=3) for i in range(7)}
     stats[str(start)]['seven_day_peak'] = 72
     shares = {'claude-opus-5-5': 45, 'claude-fable-5-2': 30, 'claude-sonnet-5-5': 15, 'claude-haiku-4-5': 10}
     days = {}

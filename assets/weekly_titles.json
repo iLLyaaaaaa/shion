@@ -117,27 +117,23 @@
     "id": "treats",
     "priority": 5,
     "name": {
-      "zh": "投喂达人",
-      "en": "Treat Champion",
-      "ja": "おやつ名人"
+      "zh": "摸头达人",
+      "en": "Head-Pat Champion",
+      "ja": "なでなで名人"
     },
     "comment": {
-      "zh": "零食和摸头都收到啦……诗音才、才没有很开心！",
-      "en": "Got all the snacks and head pats... n-not that Shion's happy or anything!",
-      "ja": "おやつもなでなでもいっぱい……べ、別に嬉しくないもん！"
+      "zh": "这周被摸了好多次头……诗音才、才没有很开心！",
+      "en": "So many head pats this week... n-not that Shion's happy or anything!",
+      "ja": "今週はなでなでいっぱい……べ、別に嬉しくないもん！"
     },
     "sprite": "happy",
-    "all": [],
-    "any": [
-      {
-        "field": "snacks",
-        "min": 20
-      },
+    "all": [
       {
         "field": "pats",
         "min": 50
       }
-    ]
+    ],
+    "any": []
   },
   {
     "id": "quiet",

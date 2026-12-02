@@ -38,7 +38,7 @@ def test_old_v5_save_loads_keeps_points_and_writes_snacks_back_unchanged(tmp_pat
     assert raw["snacks"] == OLD_SNACKS
     assert raw["schema_version"] == 5
     assert "snack" not in raw["affection_daily"]
-    assert raw["weekly_stats"][TODAY]["snacks"] == 4  # 周报里的旧计数（S2 之前）也没丢
+    assert raw["weekly_stats"][TODAY] == {"tasks": 2, "seconds": 60, "approvals": 1, "denials": 0, "pats": 3}  # 周报里的旧 snacks 读档时忽略
 
 
 def test_next_day_has_no_snack_key_and_leaves_the_legacy_field_alone():
@@ -98,3 +98,17 @@ def test_dialogue_home_numbers_from_one_without_a_snack_entry(qapp, tmp_path):  
         assert env.data.affection == 0 and not env.said
     finally:
         env.close()
+
+
+def test_old_weekly_stats_with_snacks_load_report_and_drop_the_counter():
+    from datetime import date
+    from shion.weekly import clean_stats, report
+    day = date(2026, 10, 26)
+    raw = {str(day): {"tasks": 3, "pats": 2, "snacks": 9}, str(day + timedelta(days=1)): {"snacks": 5}}
+    cleaned = clean_stats(raw)
+    assert cleaned[str(day)] == {"tasks": 3, "pats": 2} and cleaned[str(day + timedelta(days=1))] == {}
+    data = report(day, raw, {"days": {}, "activity": {}}, "zh", False, today=date(2026, 11, 3))
+    assert "snacks" not in data["totals"] and data["has_stats"]
+    only_snacks = report(day, {str(day): {"snacks": 9}}, {"days": {}, "activity": {}}, "zh", False, today=date(2026, 11, 3))
+    assert not only_snacks["has_stats"]  # 只剩旧零食计数时不显示计数小块
+    assert "snacks" not in SaveData.from_dict({"weekly_stats": raw}).to_dict()["weekly_stats"][str(day)]
