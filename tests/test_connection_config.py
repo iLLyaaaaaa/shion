@@ -444,3 +444,19 @@ def test_reconnect_from_a_new_folder_replaces_the_old_exe_entries(connection, mo
     assert old.as_posix() not in json.dumps(installed)  # 没有任何地方还指向旧 exe
     assert third_party in installed["hooks"]["Stop"][0]["hooks"]  # 第三方 hook 保留
     assert c.inspect().state == "connected"
+
+
+def test_old_source_form_is_stale_until_reconnected(connection):
+    """3.6 前的源码安装是 [脚本, 事件]：提示重新连接，重连后换成不会阻断 CC 的形式。"""
+    c = connection
+    c.connect()
+    assert c.inspect().state == "connected"
+    settings = hc.load(c.user)
+    for groups in settings["hooks"].values():
+        for group in groups:
+            for h in group["hooks"]:
+                h["args"] = h["args"][3:]
+    c.user.write_text(json.dumps(settings), encoding="utf-8")
+    assert c.inspect().state == "stale"
+    c.connect()
+    assert c.inspect().state == "connected"

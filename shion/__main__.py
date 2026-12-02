@@ -24,8 +24,15 @@ def main(argv: list[str] | None = None) -> int:
         from shion.codex_mcp import main as observe
         return observe(argv[1:])
     if argv[:1] == ["--hook"]:
-        from hooks.shion_hook import run_hook
-        return run_hook(argv[1:])
+        try:  # 打包版的 hook：出什么错都返回 0，不弹错误框、不阻断 Claude Code
+            from hooks.shion_hook import run_hook
+            return run_hook(argv[1:])
+        except BaseException as e:
+            try:
+                sys.stderr.write(f"Shion hook skipped: {type(e).__name__}: {e}\n")
+            except BaseException:
+                pass
+            return 0
     if argv[:1] == ["--console-send"]:
         from shion.console_send import main as console_send
         return console_send(argv[1:])

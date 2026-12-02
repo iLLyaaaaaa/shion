@@ -147,7 +147,8 @@ def read_save() -> dict:
 
 
 def remote_setting(name: str, default: int, low: int, high: int) -> int:
-    value = (read_save().get("remote") or {}).get(name)
+    remote = read_save().get("remote")
+    value = remote.get(name) if isinstance(remote, dict) else None
     if isinstance(value, bool) or not isinstance(value, int):
         return default
     return max(low, min(value, high))
@@ -731,6 +732,19 @@ def _guarded_main() -> None:
 
 
 def run_hook(argv=None) -> int:
+    """永远返回 0：退出码 2 会让 CC 拦下工具、任务或子代理。"""
+    try:
+        _run_hook(argv)
+    except BaseException as e:
+        try:
+            sys.stderr.write(f"Shion hook skipped: {type(e).__name__}: {e}\n")
+            sys.stderr.flush()
+        except BaseException:
+            pass
+    return 0
+
+
+def _run_hook(argv) -> None:
     if argv is not None:
         sys.argv = [sys.argv[0], *argv]
     # 总时限：服务器卡住（收了连接不回包）时 socket 超时只管单次操作，这里兜底强制退出
@@ -743,7 +757,6 @@ def run_hook(argv=None) -> int:
         sys.stdout.flush()
     except BaseException:
         pass
-    return 0
 
 
 if __name__ == "__main__":

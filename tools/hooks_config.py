@@ -29,6 +29,40 @@ STATUS_KEY = "hook_status_waiting"
 STATUS_DEFAULT = "诗音在看着～（一直停在这里就是暂停了，右键诗音点继续）"
 LANGS = ("zh", "en", "ja")
 
+# 源码安装的 hook 不直接写 `python <脚本>`：脚本缺失 / 打不开时解释器自己以退出码 2 结束，而 CC 把 2 当成阻断。
+# 这段引导代码照原样执行脚本（__file__、sys.argv 和直接运行一致），出任何错都只往 stderr 写一句、退出 0。
+# -I：-c 会把当前目录放进 sys.path，隔离后 CC 工作目录里的同名模块不会被导入。
+BOOTSTRAP_NOTE = "Shion hook skipped"
+_BOOTSTRAP_SOURCE = f"""import os,runpy,sys
+def skip(e):
+ try:
+  sys.stderr.write('{BOOTSTRAP_NOTE}: %s: %s'%(type(e).__name__,e)+chr(10))
+ except BaseException:
+  pass
+sys.argv=sys.argv[1:]
+try:
+ runpy.run_path(sys.argv[0],run_name='__main__')
+except SystemExit as e:
+ if e.code not in (None,0):
+  skip(e)
+except BaseException as e:
+ skip(e)
+for s in (sys.stdout,sys.stderr):
+ try:
+  s.flush()
+ except BaseException:
+  pass
+os._exit(0)"""
+# 写成一行、不含双引号：在任何地方转成命令行都不用特殊处理
+BOOTSTRAP = "exec('" + _BOOTSTRAP_SOURCE.replace("'", "\\'").replace("\n", "\\n") + "')"
+
+
+def hook_args(script: str, event: str) -> list[str]:
+    """hook 的参数列表（exec 形式，不经过 shell）。打包版是 --hook，由 Shion.exe 自己分派。"""
+    if script == "--hook":
+        return [script, event]
+    return ["-I", "-c", BOOTSTRAP, script, event]
+
 
 def default_python(root: Path = ROOT) -> str:
     """hook 用项目 .venv 里的 python 的绝对路径（exec 形式：不经过 shell，路径带空格也不用引号）。"""
@@ -78,6 +112,11 @@ def _is_shion(hook) -> bool:
         if len(parts) != 3:
             return False
         command, args = parts[0], parts[1:]
+    # 3.6 起的源码形式；之前的 [脚本, 事件] 也认，升级和卸载时一起清掉
+    if (len(args) == 5 and args[:2] == ["-I", "-c"] and isinstance(args[2], str) and BOOTSTRAP_NOTE in args[2]):
+        args = args[3:]
+        if ntpath.basename(str(args[0])).lower() != MARKER:
+            return False
     if len(args) != 2 or args[1] not in EVENTS or not isinstance(args[0], str):
         return False
     exe = ntpath.basename(command).lower()
@@ -152,7 +191,7 @@ def merge(settings: dict, python: str, script: str, status: str | None = None) -
         entry = {
             "type": "command",
             "command": python,
-            "args": [script, event],
+            "args": hook_args(script, event),
             "timeout": TIMEOUTS.get(event, DEFAULT_TIMEOUT),
         }
         if status and event in STATUS_EVENTS:

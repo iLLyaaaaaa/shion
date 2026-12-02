@@ -455,3 +455,27 @@ def test_server_only_accepts_boolean_true_flags(value, kept):
     from shion.server import parse_meta
     meta = parse_meta({"session": "s", "interrupted": value, "waits_user": value})
     assert meta == ({"session": "s", "interrupted": True, "waits_user": True} if kept else {"session": "s"})
+
+
+@pytest.mark.parametrize("remote", [[1], "x", 5, True])
+@pytest.mark.parametrize("name", ["PreToolUse", "PostToolUse", "PermissionRequest"])
+def test_bad_remote_settings_in_the_save_never_fail_the_hook(tmp_path, name, remote):
+    (tmp_path / "state.json").write_text(json.dumps({"remote": remote}), encoding="utf-8")
+    r = run_hook(name, 1, tmp_path)
+    assert (r.returncode, r.stdout, r.stderr) == (0, b"", b"")
+
+
+def test_run_hook_always_returns_zero(monkeypatch, capsys):
+    h = load_hook()
+    monkeypatch.setattr(h, "_run_hook", lambda argv: (_ for _ in ()).throw(SystemExit(2)))
+    assert h.run_hook(["Stop"]) == 0
+    assert capsys.readouterr().err.startswith("Shion hook skipped: SystemExit")
+
+
+def test_packaged_dispatch_always_returns_zero(monkeypatch, capsys):
+    """打包版 Shion.exe --hook 的入口（shion.__main__.main）。"""
+    import hooks.shion_hook
+    from shion.__main__ import main
+    monkeypatch.setattr(hooks.shion_hook, "run_hook", lambda argv: (_ for _ in ()).throw(SystemExit(2)))
+    assert main(["--hook", "TaskCreated"]) == 0
+    assert capsys.readouterr().err.startswith("Shion hook skipped: SystemExit")
