@@ -72,7 +72,7 @@ def test_windows_version_resource_round_trip():
     resource = VSVersionInfo()
     resource.fromRaw(windows_version_info().toRaw())
     assert resource.ffi.fileVersionMS == resource.ffi.productVersionMS == (3 << 16 | 5)
-    assert resource.ffi.fileVersionLS == resource.ffi.productVersionLS == 0
+    assert resource.ffi.fileVersionLS == resource.ffi.productVersionLS == (1 << 16)  # 3.5.1 的补丁号在高 16 位
     fields = {item.name: item.val for item in resource.kids[0].kids[0].kids}
     assert fields["ProductName"] == fields["FileDescription"] == "Shion"
     assert fields["CompanyName"] == "iLLyaaaaaa"
