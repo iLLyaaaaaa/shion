@@ -4,7 +4,7 @@ from __future__ import annotations
 from html import escape
 import re
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
@@ -20,6 +20,8 @@ TOOLTIP_WIDTH = 360
 BADGES = {"claude_code": "CC", "claude_chat": "Claude", "chatgpt": "GPT"}
 DOTS = {"waiting": QColor("#855314"), "working": QColor("#75B9F8")}
 DONE_MARK = QColor("#82CF9A")
+UNFINISHED_MARK = QColor("#E0A050")  # 一轮结束但清单没做完：琥珀色 ⏸（两条竖线，不靠字体）
+MARK_PEN = 2.5
 USAGE_COLORS = {"near": QColor("#FFC36A"), "over": QColor("#FF827B")}
 WAITING_USAGE_COLORS = {"near": QColor("#855314"), "over": QColor("#9E231E")}
 GEOMETRY_EVENTS = (QEvent.Move, QEvent.Resize, QEvent.Show, QEvent.Hide)
@@ -41,6 +43,9 @@ def tooltip_html(chip, ui) -> str:
     parts = []
     if chip.plan_header:
         parts.append(_wrap(chip.plan_header))
+    if chip.unfinished:
+        parts.append(_wrap(ui("task_board_unfinished", n=chip.unfinished)))
+    if chip.plan_header:
         for mark, title in chip.plan_items:
             symbol, color = PLAN_MARKS[mark]
             parts.append(f'<span style="color:{color}">{symbol}</span> {_wrap(title)}')
@@ -121,7 +126,7 @@ class TaskChips(QWidget):
         self._ui = ui
         config = (tuple(fallback), ui("task_board_clear"), ui("task_board_collapse"))
         appearance = tuple((chip.key, chip.name, chip.status, chip.wait_reason, chip.activity,
-                            chip.usage_text, chip.usage_color, chip.progress)
+                            chip.usage_text, chip.usage_color, chip.progress, chip.unfinished)
                            for chip in view.all_chips)
         if config != self._config or appearance != self._appearance:
             QToolTip.hideText()
@@ -193,18 +198,19 @@ class TaskChips(QWidget):
             self.withdraw()
             return
         rows = [(f"{chip.activity} · {chip.name}" if chip.activity else chip.name,
-                 BADGES[chip.source], chip.status, chip.usage_text, chip.usage_color, chip.progress)
+                 BADGES[chip.source], chip.status, chip.usage_text, chip.usage_color, chip.progress,
+                 chip.unfinished)
                 for chip in chips]
         if self.view.overflow_count:
             rows.append((self._config[2] if self.expanded else f"+{self.view.overflow_count}",
-                         "", "toggle", "", "", ""))
+                         "", "toggle", "", "", "", 0))
         if self.view.show_clear_done:
-            rows.append((self._config[1], "", "clear", "", "", ""))
+            rows.append((self._config[1], "", "clear", "", "", "", 0))
         self._shown_chips = chips
         if self._rows != rows:
             self._rows = rows
             y, positions = 0, []
-            for _, _, _, usage, _, _ in rows:
+            for _, _, _, usage, *_ in rows:
                 height = ROW + (USAGE_ROW if usage else 0)
                 positions.append(QRect(0, y, WIDTH, height))
                 y += height + SPACING
@@ -244,7 +250,7 @@ class TaskChips(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setFont(self.font())
         metrics = QFontMetrics(self.font())
-        for (name, badge, status, usage, level, progress), row in zip(self._rows, self._row_rects):
+        for (name, badge, status, usage, level, progress, unfinished), row in zip(self._rows, self._row_rects):
             title = QRect(row.x(), row.y(), row.width(), ROW)
             waiting = status == "waiting"
             painter.setPen(QColor("#D1A351") if waiting else BORDER)
@@ -275,8 +281,19 @@ class TaskChips(QWidget):
                 painter.drawText(text, Qt.AlignVCenter | Qt.AlignLeft,
                                  metrics.elidedText(usage, Qt.ElideRight, text.width()))
             center = QPoint(WIDTH - 14, title.center().y())
-            if status == "done":
-                painter.setPen(QPen(DONE_MARK, 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            if status == "done" and unfinished:
+                # 上下沿对齐进度数字的字形（AlignVCenter 的基线 + 数字的紧包围盒），和前面的字平行
+                top, bottom = center.y() - 4.0, center.y() + 4.0
+                if progress:
+                    baseline = title.y() + (ROW - metrics.height()) / 2 + metrics.ascent()
+                    glyphs = metrics.tightBoundingRect(progress)
+                    half_pen = MARK_PEN / 2  # 圆头会伸出半个线宽
+                    top, bottom = baseline + glyphs.top() + half_pen, baseline + glyphs.bottom() - half_pen
+                painter.setPen(QPen(UNFINISHED_MARK, MARK_PEN, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                for dx in (-2.5, 2.5):
+                    painter.drawLine(QPointF(center.x() + dx, top), QPointF(center.x() + dx, bottom))
+            elif status == "done":
+                painter.setPen(QPen(DONE_MARK, MARK_PEN, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
                 painter.drawPolyline([center + QPoint(-5, 0), center + QPoint(-2, 3), center + QPoint(5, -4)])
             else:
                 painter.setPen(Qt.NoPen)

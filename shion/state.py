@@ -897,11 +897,12 @@ class PetState:
 
     def claude_event(self, etype: str, detail: Optional[str], now: datetime,
                      session: Optional[str] = None, tool_id: Optional[str] = None, *,
-                     dizzy: bool = True) -> list[Reaction]:
+                     dizzy: bool = True, unfinished: bool = False) -> list[Reaction]:
         """处理本地 HTTP 服务转来的事件。未知类型直接忽略。
 
         session：CC 的 session_id（旧 hook 没有，用 ""）；tool_id：PreToolUse 与 PostToolUse 配对用的 tool_use_id。
         dizzy=False：tool_error 不切到晕头（工作小动作的失败反应接管了）。
+        unfinished=True：stop 时这个会话的任务清单还没做完，说 claude_stopped_unfinished 代替 claude_done。
         """
         if etype not in ("session_start", "prompt", "working", "tool_done", "stop", "notification", "react",
                          "tool_error", "plan_ready"):
@@ -938,7 +939,7 @@ class PetState:
             self.save.stats["claude_tasks"] += 1
             self._set_temp("done", now)
             self._changed(now)
-            reactions.append(_say("claude_done"))
+            reactions.append(_say("claude_stopped_unfinished" if unfinished else "claude_done"))
         elif etype == "tool_error":
             self._poke_count, self._last_poke = 0, None
             if dizzy:

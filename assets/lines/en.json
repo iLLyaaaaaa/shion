@@ -79,6 +79,12 @@
       "Ding～ fresh out of the oven!",
       "Results are in. I didn't peek, honest."
     ],
+    "claude_stopped_unfinished": [
+      "It stopped for now~ the list isn't finished yet.",
+      "That's it for this round~ a few items are still left.",
+      "It stopped halfway. Waiting for your reply, maybe?",
+      "Not all done yet~ want to see where it stopped?"
+    ],
     "claude_waiting": [
       "Something needs your confirmation.",
       "I think it wants to ask you something.",
@@ -403,6 +409,7 @@
     "task_board_plan_header": "{project} · Tasks {done}/{total}",
     "task_board_plan_more": "…and {n} more",
     "task_board_subagents": "Subagents ×{n}",
+    "task_board_unfinished": "This round has ended; {n} item(s) left on the list",
     "budget_tooltip_limit": "budget {budget}",
     "budget_tooltip_used": "Used: {used} ({limit})",
     "budget_menu_used": "Used {used}",

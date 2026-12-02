@@ -60,6 +60,7 @@ class TaskChip:
     plan_items: tuple[tuple[str, str], ...] = ()  # (done/current/pending, 标题)
     plan_more: int = 0
     subagents: int = 0
+    unfinished: int = 0  # 这一轮结束（Stop）时清单还剩几项；0 = 普通完成（✓），>0 画 ⏸
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,7 @@ class _Row:
     timing: _Timing
     wait_reason: WaitReason | None = None
     ended_at: float | None = None
+    unfinished: int = 0  # 仍是 done 的一种（移除、清除、排序都一样），只多记 Stop 时还剩几项
 
 
 @dataclass
@@ -288,8 +290,9 @@ class TaskBoard:
         self._sequence += 1
         return _Timing(now, self._sequence)
 
-    def _complete(self, key: ChipKey, source: Source, timing: _Timing, now: float) -> None:
-        self._done[key] = _Row(key, source, "done", timing, ended_at=now)
+    def _complete(self, key: ChipKey, source: Source, timing: _Timing, now: float,
+                  unfinished: int = 0) -> None:
+        self._done[key] = _Row(key, source, "done", timing, ended_at=now, unfinished=unfinished)
         if len(self._done) > MAX_DONE:
             oldest = min(self._done, key=lambda k: self._done[k].ended_at)
             del self._done[oldest]
@@ -313,7 +316,8 @@ class TaskBoard:
         if content is not None and (not tool_id or content.tool_id == tool_id):
             content.tool = content.tool_id = None
 
-    def note_cc_stop(self, session_id: str | None, *, ended_by_shion: bool, now: float) -> None:
+    def note_cc_stop(self, session_id: str | None, *, ended_by_shion: bool, now: float) -> int:
+        """一轮结束。返回清单还剩几项（0 = 没有清单或已全部完成，诗音照常说“做完啦”）。"""
         session = session_id or ""
         key = ("claude_code", session)
         timing = self._cc_active.pop(session, None) or self._cc_plans.get(session)
@@ -322,8 +326,15 @@ class TaskBoard:
         self._agents.pop(session, None)
         if ended_by_shion:
             self._done.pop(key, None)
-        elif key not in self._done:
-            self._complete(key, "claude_code", timing or self._start(now), now)
+            return 0
+        if key not in self._done:
+            task_list = self._lists.get(session)
+            remaining = 0
+            if task_list is not None:
+                done, total = task_list.progress()
+                remaining = max(0, total - done)
+            self._complete(key, "claude_code", timing or self._start(now), now, remaining)
+        return self._done[key].unfinished
 
     def note_cc_plan_ready(self, session_id: str | None, *, now: float) -> None:
         """Call after CC clears the working state for plan_ready."""
@@ -505,7 +516,8 @@ class TaskBoard:
                 name = extra.pop("name")
                 activity = ""  # 第一行让给当前任务标题；在做什么仍在悬停提示里
         return TaskChip(row.key, row.source, name, row.status, row.timing.started_at,
-                        row.wait_reason, tooltip, activity, usage_text, usage_color, **extra)
+                        row.wait_reason, tooltip, activity, usage_text, usage_color,
+                        unfinished=row.unfinished, **extra)
 
     def _plan_fields(self, session: str, label: str, private: bool, session_names: SessionNames,
                      ui: Callable[..., str]) -> dict:

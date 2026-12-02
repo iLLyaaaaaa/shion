@@ -80,6 +80,12 @@
       "叮～新鲜出炉！",
       "结果出来啦，诗音可没偷看。"
     ],
+    "claude_stopped_unfinished": [
+      "它先停下来啦，清单还没做完哦～",
+      "这一轮先到这儿～清单上还剩几项呢",
+      "停在半路了，是在等你回话吗？",
+      "还没全做完哦，去看看它停在哪儿了？"
+    ],
     "claude_waiting": [
       "有事情等你确认哦",
       "它好像有话想问你",
@@ -404,6 +410,7 @@
     "task_board_plan_header": "{project} · 任务 {done}/{total}",
     "task_board_plan_more": "……还有 {n} 项",
     "task_board_subagents": "子代理 ×{n}",
+    "task_board_unfinished": "这一轮已结束，清单还剩 {n} 项",
     "budget_tooltip_limit": "预算 {budget}",
     "budget_tooltip_used": "已用：{used}（{limit}）",
     "budget_menu_used": "已用 {used}",

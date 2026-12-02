@@ -4,6 +4,14 @@
 
 ## 当前状态总览
 
+### 2026-12-02 3.5.1 S1：未完成清单的 ⏸ 和新台词（未推送）
+
+- 分支 `feature/v351`（从 `92bca47`，主目录）。`docs/v351-plan.md` 不跟踪。
+- 一轮结束（Stop）时会话有清单（task / plan 都算）且没做完：done 行多记 `unfinished`（Stop 那刻还剩几项，`_Row` / `TaskChip` 上的 int），status 仍是 `done`，移除、清除、排序、淘汰照旧；下一轮 `_cc_rows` 照常把 done 行拿掉。`note_cc_stop` 返回这个数；controller 传给 `state.claude_event(unfinished=...)`，说 `claude_stopped_unfinished`（三语各 4 条，HIGH，V2 等级 3，同 `claude_done`），计数和 done 表情不变。`ended_by_shion` 不变。
+- 芯片：琥珀色 `#E0A050` 两条竖线，线宽 2.5 同 ✓。用户看截图后要求“往下一点、和前面的字平行”：上下沿改为对齐进度数字的紧包围盒（AlignVCenter 的基线 + `tightBoundingRect`，扣掉圆头半个线宽），实测和数字同高（266–275 对 267–275）。悬停在第一行后加 `task_board_unfinished`。`--chips progress` 给 tests 加了 1/3 的清单并展开芯片，另画 ⏸ 芯片的悬停。截图在 `build/v351-s1/`，用户确认颜色和大小。
+- 测试：新增 `tests/test_task_unfinished.py`（18 条）；相关 10 个文件 `437 passed`（`build/v351-s1/pytest.log`），对齐修改后芯片三个文件 `78 passed`。没跑全量。
+- 下一步：第 3 节 README 的打字 / 气泡 GIF（`tools/make_media.py` 加 `typing.gif`），生成后给用户看。
+
 ### 2026-12-01 诗音 3.5.0 · 已发布
 
 - `origin/master` 从 `e5fabdf` 快进到 `758d471`，附注标签 `v3.5.0` 指向 `758d471`。只推了 `master` 和 `v3.5.0`，没推 `backup`。

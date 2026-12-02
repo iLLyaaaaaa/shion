@@ -603,6 +603,11 @@ def render_task_chips_demo(scene, lang, side, overlays, bubble_text, badge, at, 
         labels.note(key, label)
     board = TaskBoard()
     now = scene.time[0]
+    if progress:
+        # tests：这一轮结束时清单只做完 1/3 → 芯片画 ⏸（3.5.1）
+        board.note_plan("tests", {"src": "plan", "items": [
+            {"status": status, "title": title} for status, title in
+            zip(("completed", "in_progress", "pending"), DEMO_PLAN_TITLES.get(lang, DEMO_PLAN_TITLES["zh"]))]})
     board.note_cc_stop("docs", ended_by_shion=False, now=now - 2)
     board.note_cc_stop("tests", ended_by_shion=False, now=now - 1)
     board.note_cc_tool("build", "demo", Entry(datetime.min, "working", "edit", "hello.py"))
@@ -647,19 +652,23 @@ def render_task_chips_demo(scene, lang, side, overlays, bubble_text, badge, at, 
             permission.refresh_enabled()
         chips = hidden(TaskChips(pet, available=lambda _point: avail))
         obstacles = tuple(widgets[:-1])
+        chips.expanded = progress  # 展开：⏸（tests）和 ✓（docs）并排可见
         chips.present(view, ui, lines.font_fallback, obstacles)
         if not chips.isVisible():
             raise RuntimeError("Task chips demo has no available layout")
         if progress:
-            chip = next(c for c in view.all_chips if c.source == "claude_code" and c.status == "working")
-            tip = hidden(QLabel(tooltip_html(chip, ui)))
-            tip.setFont(QToolTip.font())
-            tip.setPalette(QToolTip.palette())
-            tip.setAutoFillBackground(True)
-            tip.setMargin(4)
-            tip.adjustSize()
             below = max(chips.geometry().bottom(), pet.visible_sprite_bounds().bottom()) + 8
-            tip.move(chips.geometry().left(), below)
+            left = chips.geometry().left()
+            for wanted in (lambda c: c.status == "working", lambda c: c.unfinished > 0):
+                chip = next(c for c in view.all_chips if c.source == "claude_code" and wanted(c))
+                tip = hidden(QLabel(tooltip_html(chip, ui)))
+                tip.setFont(QToolTip.font())
+                tip.setPalette(QToolTip.palette())
+                tip.setAutoFillBackground(True)
+                tip.setMargin(4)
+                tip.adjustSize()
+                tip.move(left, below)
+                left += tip.width() + 12
 
         pet_bounds = pet.geometry()
         overlay = pet._v3_scene_overlay

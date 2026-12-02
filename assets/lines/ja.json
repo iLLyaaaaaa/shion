@@ -81,6 +81,12 @@
       "ちーん～できたてだよ！",
       "結果出たよ。詩音、のぞいてないからね。"
     ],
+    "claude_stopped_unfinished": [
+      "いったん止まったよ～リストはまだ残ってるよ",
+      "今回はここまで～まだいくつか残ってるね",
+      "途中で止まったみたい。返事を待ってるのかな？",
+      "まだ全部は終わってないよ～どこで止まったか見てみる？"
+    ],
     "claude_waiting": [
       "確認してほしいことがあるよ",
       "なにか聞きたいことがあるみたい",
@@ -405,6 +411,7 @@
     "task_board_plan_header": "{project} · タスク {done}/{total}",
     "task_board_plan_more": "……ほか {n} 件",
     "task_board_subagents": "サブエージェント ×{n}",
+    "task_board_unfinished": "このターンは終了、リストの残りは {n} 件",
     "budget_tooltip_limit": "予算 {budget}",
     "budget_tooltip_used": "使用済み：{used}（{limit}）",
     "budget_menu_used": "使用済み {used}",

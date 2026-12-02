@@ -489,7 +489,7 @@ class PetController(QObject):
         # 同一个 tick 也可能有催回提醒；升级放在本批最后，避免刚说出口就被盖掉。
         for r in sorted(reactions, key=lambda item: item.kind == "level_up"):
             if self.v2.core.enabled and self.v2.display is not None and r.kind == "say":
-                rank = {"claude_done": 3, "nudge": 3, "claude_working": 4, "tool_error": 2}.get(r.key)
+                rank = {"claude_done": 3, "claude_stopped_unfinished": 3, "nudge": 3, "claude_working": 4, "tool_error": 2}.get(r.key)
                 if rank is not None and self.v2.display.priority < rank:
                     continue
             if r.kind == "say":
@@ -1122,9 +1122,10 @@ class PetController(QObject):
         now = self._now()
         ended_by_shion = (session or "") in self._end_pending
         kind = "work_stopped" if etype == "stop" and ended_by_shion else etype
+        unfinished = 0  # 这一轮结束时清单还剩几项：>0 时不说“做完啦”
         if etype in ("stop", "pause_timeout", "work_stopped"):
-            self.task_board.note_cc_stop(session, ended_by_shion=ended_by_shion or etype != "stop",
-                                         now=self.window.monotonic_time())
+            unfinished = self.task_board.note_cc_stop(
+                session, ended_by_shion=ended_by_shion or etype != "stop", now=self.window.monotonic_time())
         self._work_timer.event(kind, session, now, self.state.save.weekly_stats)
         if etype == "stop":
             self.scheduler.mark_dirty(now)
@@ -1199,7 +1200,8 @@ class PetController(QObject):
         self.activity.add(entry)
         # 小动作演了失败反应就不再晕头；冷却内只换嘴型，也不说“出错了”。没接管时照旧
         reactions = self.state.claude_event(etype, detail, now, session, tool_id,
-                                            dizzy=short not in ("failure", "repeat_failure"))
+                                            dizzy=short not in ("failure", "repeat_failure"),
+                                            unfinished=unfinished > 0)
         if short == "repeat_failure":
             reactions = [r for r in reactions if r.key != "tool_error"]
         if not private:
