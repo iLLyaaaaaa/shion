@@ -24,6 +24,7 @@ DEFAULT_RIG = ROOT / "assets" / "sprites" / "v3" / "rig.json"
 BENDING = {"side_hair_l", "side_hair_r", "ribbon"}
 ROTATING = {"bangs", "ahoge", "flower"}
 _TYPING_UP = {}  # 抬手帧原图：路径 -> RGBA
+_LIFT_ART = {}  # 拎起变体原图：路径 -> RGBA
 BODY = {"body", "body_under", "arm_l", "arm_r", "arms_hold"}
 HOLD = "hold"  # Settings.arms：抱电脑整块替换两条手臂（S8）
 LEGS = {"leg_l", "leg_r"}
@@ -163,6 +164,14 @@ class Rig:
                 _TYPING_UP[path] = image.convert("RGBA")
         return _TYPING_UP[path]
 
+    def lift_image(self, name):
+        """拎起变体（rig.json lift_variants）：第一次用到才读，两侧 rig 共用一份。"""
+        path = self.path.parent / self.data["lift_variants"]["parts"][name]["file"]
+        if path not in _LIFT_ART:
+            with Image.open(path) as image:
+                _LIFT_ART[path] = image.convert("RGBA")
+        return _LIFT_ART[path]
+
     def rest(self, expression, underlays_only=False, original=False, arms="default", typing_up=False):
         canvas = Image.new("RGBA", self.size)
         for n in self.active(expression, underlays_only, arms):
@@ -212,6 +221,7 @@ class Renderer:
         self.rest_cache = {}
         self.face_cache = {}
         self.typing_up_texture = None  # 第一次打字时才建
+        self.lift_textures = {}  # 拎起变体：第一次用到才建
         # Padding covers the largest supported pinch without clipping cheeks.
         p = rig.parts["head_skin"]
         self.face_texture = Texture(rig.images["head_skin"], (p["x"], p["y"]), scale, 205)
@@ -244,11 +254,15 @@ class Renderer:
             if n in LEGS:
                 sign = 1 if n == 'leg_l' else -1
                 m = pivot_matrix(self.rig.pivots[p['pivot']], sign*pose.leg_degrees)
+                if pose.leg_art:
+                    m = pivot_matrix(self.rig.pivots[p['pivot']], pose.leg_swing[n == 'leg_r'])
             elif n in BODY:
                 m = body
                 if n in ("arm_l", "arm_r"):
                     sign=1 if n=='arm_l' else -1
                     m=body @ pivot_matrix(self.rig.pivots[p['pivot']],sign*pose.arm_degrees)
+                    if pose.arm_art:
+                        m=body @ pivot_matrix(self.rig.pivots[p['pivot']],pose.arm_swing[n=='arm_r'])
             elif n == "head_skin":
                 m = head
             else:
@@ -334,8 +348,8 @@ class Renderer:
                 qimage(background.resize(target,Image.Resampling.LANCZOS)),eyes)
 
     def render(self, settings: Settings, pose: Pose, *, padding=(0, 0, 0, 0)) -> QImage:
-        if settings.arms == HOLD and pose.arm_degrees:
-            pose = replace(pose, arm_degrees=0.)  # 抱着电脑：捏脸挣扎、挠痒躲闪、拎起抬手都不动手臂
+        if settings.arms == HOLD and (pose.arm_degrees or pose.arm_art):
+            pose = replace(pose, arm_degrees=0., arm_art=())  # 抱着电脑：捏脸挣扎、挠痒躲闪、拎起抬手都不动手臂
         image = self._render_rig(settings,pose)
         left, top, right, bottom = padding
         if any(padding) or any(pose.root_offset) or pose.root_roll:
@@ -364,7 +378,7 @@ class Renderer:
             return self.rest_cache[key]
         if (not settings.underlays_only and (any(pose.pinch_delta) or pose.reaction_face is not None)
                 and not settings.breath and not settings.blink and not settings.sway
-                and self.rig.cheek_config):
+                and not pose.arm_art and not pose.leg_art and self.rig.cheek_config):
             if not hasattr(self,'static_cheek'):
                 from .cheek import StaticCheekSurface
                 self.static_cheek=StaticCheekSurface(self)
@@ -391,10 +405,48 @@ class Renderer:
         matrices=self.matrices(pose)
         for n in self.rig.active(settings.expression, arms=settings.arms):
             if n not in BODY|LEGS:continue
+            if (pose.arm_art or pose.leg_art) and self._draw_lift(painter,n,matrices,pose):continue
             tex=self._typing_texture() if n=='arms_hold' and settings.typing_up else self.textures[n]
             self._draw(painter,tex.image,tex.x,tex.y,matrices[n])
         painter.end()
         return im
+
+    def _lift_names(self,n,pose):
+        """零件 n 这一帧该画的 [(变体名或 None, 不透明度)]；None = 原零件。"""
+        if n in LEGS:
+            return [('leg_'+n[-1]+'_'+kind,w) for kind,w in pose.leg_art]
+        if n in ('arm_l','arm_r'):
+            return [(None if kind=='default' else f'{n}_{kind}',w) for kind,w in pose.arm_art]
+        return [(n+'_lift',1.)] if n in ('body','body_under') else [(None,1.)]
+
+    def _draw_lift(self,painter,n,matrices,pose):
+        """按拎起变体画零件 n（front 层的留到头部之后）。返回 False = 照原样画。"""
+        if n in LEGS and not pose.leg_art or n in ('arm_l','arm_r') and not pose.arm_art:
+            return False
+        for name,opacity in self._lift_names(n,pose):
+            if name is None:
+                tex=self.textures[n]
+            elif self.rig.data['lift_variants']['parts'][name]['layer']=='front':
+                continue
+            else:
+                tex=self._lift_texture(name)
+            self._draw(painter,tex.image,tex.x,tex.y,matrices[n],opacity=opacity)
+        return True
+
+    def _draw_lift_front(self,painter,pose):
+        parts=self.rig.data['lift_variants']['parts']
+        matrices=self.matrices(pose)
+        for n in ('arm_l','arm_r'):
+            for name,opacity in self._lift_names(n,pose):
+                if name is not None and parts[name]['layer']=='front':
+                    tex=self._lift_texture(name)
+                    self._draw(painter,tex.image,tex.x,tex.y,matrices[n],opacity=opacity)
+
+    def _lift_texture(self,name):
+        if name not in self.lift_textures:
+            p=self.rig.data['lift_variants']['parts'][name]
+            self.lift_textures[name]=Texture(self.rig.lift_image(name),(p['x'],p['y']),self.scale,2)
+        return self.lift_textures[name]
 
     def _typing_texture(self):
         if self.typing_up_texture is None:
@@ -416,6 +468,9 @@ class Renderer:
         im=body.result()
         painter=QPainter(im)
         painter.drawImage(QPointF(ix,iy),picture)
+        if pose.arm_art:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            self._draw_lift_front(painter,pose)
         painter.end()
         return im
 

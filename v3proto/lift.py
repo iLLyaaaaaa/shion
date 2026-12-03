@@ -19,6 +19,86 @@ OFFSET_X = 240.0
 OFFSET_Y = (-220.0, 40.0)
 
 
+@dataclass(frozen=True)
+class LiftParams:
+    """3.7 拎起动作的全部参数。距离是 rig 像素，速度是 rig 像素 / 秒，角度是度。"""
+    limp_face: str = 'teary'        # 放弃阶段的脸：teary / bored
+    grab_time: float = .20
+    struggle_time: float = 2.5      # 抓起后的挣扎
+    restart_time: float = 1.5       # 放弃后又被大幅移动：再挣扎这么久
+    big_speed: float = 700.
+    big_distance: float = 120.      # big_window 内移动这么远也算大幅移动
+    big_window: float = .25
+    arm_hz: float = 5.
+    arm_swing: float = 8.
+    arm_phase: float = .9           # 两臂相位差（弧度）
+    leg_hz: float = 3.
+    leg_swing: float = 10.
+    ramp: float = .12               # 挣扎幅度淡入 / 淡出
+    swap_time: float = .06          # 换素材的交叉淡化
+    tuck_speed: float = 500.        # 向上速度超过它就缩腿
+    tuck_hold: float = .40
+    # 钟摆
+    swing_hz: float = 1.2
+    swing_damping: float = .15
+    swing_max: float = 15.
+    swing_kick: float = .113        # 每 1 rig 像素/秒 的速度变化给的角速度（度/秒）
+    swing_drag: float = .004        # 匀速移动时的拖后角（度 / (像素/秒)）
+    velocity_tau: float = .06
+    stop_grace: float = .05         # 这么久没有新位置就认为指针停了
+    stop_tau: float = .10
+    # 比身体晚半拍
+    lag_hz: float = 1.6
+    lag_damping: float = .35
+    leg_lag: float = .8
+    arm_lag: float = 1.
+    hair_lag: float = .45
+    hair_max: float = 5.            # 拎起时头发 / 缎带的角度上限
+    # 落地
+    land_delay: float = .22         # 原型没有真实窗口：松手后这么久算碰到地面
+    squash: float = 2.2             # 落地压扁的冲量（S2 由 PetWindow 负责，置 0）
+    squash_hz: float = 3.5
+    squash_damping: float = .35
+    pout_time: float = 1.2
+    far_distance: float = 150.      # 下落距离大
+    dizzy_time: float = DIZZY_HOLD
+    substep: float = 1/240
+
+
+@dataclass(frozen=True)
+class LiftPlay:
+    params: LiftParams = field(default_factory=LiftParams)
+    phase: str = 'grab'
+    phase_at: float = 0.
+    struggle_until: float = 0.
+    theta: Spring = field(default_factory=Spring)   # 未软限的摆角
+    lag: Spring = field(default_factory=Spring)     # 晚半拍的摆角
+    vx: float = 0.
+    vy: float = 0.
+    track: tuple = ()               # 最近的 (时间, x, y)
+    tuck_until: float = -1e9
+    tucked: bool = False
+    arm: tuple = ('default', 'default', -1e9)       # (现在, 之前, 切换时刻)
+    leg: tuple = ('kick', 'kick', -1e9)
+    drop: float = 0.                # 松手时离地的高度
+    landed_at: float | None = None
+
+    @property
+    def far(self):
+        return self.drop >= self.params.far_distance
+
+    @property
+    def roll(self):
+        m = self.params.swing_max
+        return m*math.tanh(self.theta.position/m)
+
+    @property
+    def lead(self):
+        """腿 / 头发相对身体的角度（身体荡过去了，它们还没跟上）。"""
+        m = self.params.swing_max
+        return m*math.tanh(self.lag.position/m)-self.roll
+
+
 def root_matrix(pose):
     return translation(*pose.root_offset) @ pivot_matrix(pose.root_pivot, pose.root_roll)
 
@@ -81,6 +161,7 @@ class LiftState:
     extreme: float = 0.
     shakes: tuple = ()
     dizzy: bool = False
+    play: LiftPlay | None = None    # 3.7 新动作；None = 原来的拎起
 
     @property
     def active(self):
@@ -123,7 +204,10 @@ def move_lift(state, offset, logical_x, now, clamp=True):
     elif abs(logical_x-extreme) >= SHAKE_DISTANCE:
         direction, extreme = -direction, logical_x
         shakes = tuple(t for t in shakes if now-SHAKE_WINDOW <= t <= now)+(now,)
-    return replace(state, offset=offset, moved_at=now, velocity=velocity,
+    play = state.play
+    if play is not None:
+        play = _move_play(play, offset, now)
+    return replace(state, play=play, offset=offset, moved_at=now, velocity=velocity,
                    direction=direction, extreme=extreme, shakes=shakes,
                    dizzy=state.dizzy or len(shakes) >= SHAKE_COUNT)
 
@@ -132,13 +216,18 @@ def release_lift(state, now):
     if not state.held:
         return state
     state = step_lift(state, now)
-    return replace(state, released_at=now, stage='return',
+    play = state.play
+    if play is not None:
+        play = replace(play, phase='return', phase_at=now, drop=max(0., -state.offset[1]))
+    return replace(state, play=play, released_at=now, stage='return',
                    release_offset=state.offset, release_roll=state.roll, velocity=0.)
 
 
 def step_lift(state, now):
     if not state.active:
         return state
+    if state.play is not None:
+        return _step_play(state, now)
     dt = max(0., now-state.updated_at)
     age = max(0., now-state.pressed_at)
     if state.held:
@@ -175,3 +264,160 @@ def step_lift(state, now):
                    head=spring_step(state.head, dt, 0., 3., .7),
                    drop=spring_step(state.drop, dt, 0., 3., .7),
                    leg=spring_step(state.leg, dt, leg_target, 3., .7))
+
+
+def start_play(state, previous, params, now):
+    """给刚抓起的 state 挂上新动作；空中再抓时保留摆角和当前素材，不跳。"""
+    play = LiftPlay(params=params, phase_at=now, struggle_until=now+params.grab_time+params.struggle_time,
+                    track=((now, *state.offset),))
+    if previous.active and previous.play is not None:
+        old = previous.play
+        m = params.swing_max*.999
+        roll = max(-m, min(m, previous.roll.position))
+        play = replace(play, theta=Spring(params.swing_max*math.atanh(roll/params.swing_max), previous.roll.velocity),
+                       lag=old.lag, arm=old.arm, leg=old.leg)
+    return replace(state, play=play)
+
+
+def _kick(play, dv):
+    return replace(play, theta=Spring(play.theta.position, play.theta.velocity+play.params.swing_kick*dv))
+
+
+def _move_play(play, offset, now):
+    p = play.params
+    at, x, y = play.track[-1]
+    dt = now-at
+    if dt > 1e-6:
+        mix = 1-math.exp(-dt/p.velocity_tau)
+        speed = max(-2200., min(2200., (offset[0]-x)/dt))
+        dv = (speed-play.vx)*mix
+        vy = play.vy+((offset[1]-y)/dt-play.vy)*mix
+        play = replace(_kick(play, dv), vx=play.vx+dv, vy=vy)
+        if vy < -p.tuck_speed:
+            play = replace(play, tucked=True, tuck_until=now+p.tuck_hold)
+        track = tuple(v for v in play.track if now-v[0] <= p.big_window)+((now, *offset),)
+    else:
+        track = play.track[:-1]+((at, *offset),)
+    far = max(math.dist(v[1:], offset) for v in track)
+    play = replace(play, track=track)
+    if play.phase == 'limp' and (far >= p.big_distance or math.hypot(play.vx, play.vy) >= p.big_speed):
+        play = replace(play, phase='struggle', phase_at=now, struggle_until=now+p.restart_time)
+    elif play.phase == 'struggle' and math.hypot(play.vx, play.vy) >= p.big_speed:
+        play = replace(play, struggle_until=max(play.struggle_until, now+p.restart_time))
+    return play
+
+
+def _swap(current, kind, now):
+    return current if current[0] == kind else (kind, current[0], now)
+
+
+def art_weights(current, now, swap_time):
+    """((变体, 不透明度), ...)：先把新的盖上去，再撤旧的，中间不透。"""
+    kind, previous, at = current
+    u = (now-at)/swap_time if swap_time > 0 else 1.
+    if u >= 1 or kind == previous:
+        return ((kind, 1.),)
+    return ((previous, min(1., 2*(1-u))), (kind, max(0., min(1., 2*u))))
+
+
+def play_pose(state):
+    """这一帧的 (arm_art, leg_art, arm_swing, leg_swing)。"""
+    play = state.play
+    p = play.params
+    now = state.updated_at
+    arms = art_weights(play.arm, now, p.swap_time)
+    legs = art_weights(play.leg, now, p.swap_time)
+    if state.released_at is not None and play.arm[0] == 'default' and now-play.arm[2] >= p.swap_time and (
+            play.leg[0] == 'kick' and state.stage == 'fade' or not state.owns_face):
+        arms = legs = ()
+    weight = max(0., min(1., (now-play.phase_at)/p.ramp))
+    left = max(0., min(1., (play.struggle_until-now)/p.ramp))
+    lead = play.lead*(1-state.fade)
+    if play.phase == 'struggle':
+        wave = weight*left
+        t = now-state.pressed_at
+        a = math.tau*p.arm_hz*t
+        b = math.tau*p.leg_hz*t
+        arm = (wave*p.arm_swing*math.sin(a), -wave*p.arm_swing*math.sin(a+p.arm_phase))
+        leg = (wave*p.leg_swing*math.sin(b)+(1-wave)*p.leg_lag*lead,
+               wave*p.leg_swing*math.sin(b+math.pi)+(1-wave)*p.leg_lag*lead)
+    else:
+        sway = p.arm_lag*lead if play.arm[0] == 'limp' else 0.
+        arm, leg = (sway, sway), (p.leg_lag*lead, p.leg_lag*lead)
+    return arms, legs, arm, leg
+
+
+def _step_play(state, now):
+    play = state.play
+    p = play.params
+    dt = max(0., now-state.updated_at)
+    stage, fade, offset, roll, body = 'held', 0., state.offset, state.roll, state.body
+    last = play.track[-1][0]
+    steps = max(1, math.ceil(dt/p.substep-1e-9))
+    h = dt/steps
+    for i in range(steps):
+        t = state.updated_at+h*(i+1)
+        if state.held:
+            if t > last+p.stop_grace and play.vx:
+                vx = play.vx*math.exp(-min(h, t-last-p.stop_grace)/p.stop_tau)
+                vx = 0. if abs(vx) < .5 else vx
+                play = replace(_kick(play, vx-play.vx), vx=vx, vy=play.vy*math.exp(-h/p.stop_tau))
+            theta = spring_step(play.theta, h, p.swing_drag*play.vx, p.swing_hz, p.swing_damping)
+        else:
+            theta = spring_step(play.theta, h, 0., 2.4, .68)
+        play = replace(play, theta=theta)
+        m = p.swing_max
+        play = replace(play, lag=spring_step(play.lag, h, m*math.tanh(theta.position/m), p.lag_hz, p.lag_damping))
+    if state.held:
+        age = now-state.pressed_at
+        if state.dizzy:
+            phase = 'dizzy'
+        elif age < p.grab_time:
+            phase = 'grab'
+        else:
+            phase = 'struggle' if now < play.struggle_until else 'limp'
+        if phase != play.phase:
+            play = replace(play, phase=phase, phase_at=now)
+        arm = {'grab': play.arm[0], 'struggle': 'up', 'limp': 'limp', 'dizzy': 'limp'}[phase]
+        face = {'grab': 'surprised', 'struggle': 'angry', 'limp': p.limp_face, 'dizzy': 'dizzy'}[phase]
+        if play.tucked and now >= play.tuck_until and play.vy > -p.tuck_speed:
+            play = replace(play, tucked=False)
+        roll = Spring(play.roll, play.theta.velocity)
+    else:
+        elapsed = max(0., now-state.released_at)
+        if elapsed < RETURN_TIME:
+            offset = tuple(spring_step(Spring(x), elapsed, frequency=2.4, damping=.68).position
+                           for x in state.release_offset)
+        else:
+            offset = (0., 0.)
+        roll = Spring(play.roll, play.theta.velocity) if elapsed < RETURN_TIME else Spring()
+        if play.landed_at is None and elapsed >= p.land_delay:
+            play = replace(play, landed_at=state.released_at+p.land_delay, phase='land',
+                           phase_at=state.released_at+p.land_delay, tucked=False)
+            body = Spring(body.position, body.velocity+p.squash)
+        if play.landed_at is not None:
+            offset = (offset[0], min(0., offset[1]) if state.release_offset[1] < 0 else offset[1])
+        dizzy = state.dizzy or play.far
+        hold = p.dizzy_time if dizzy else p.pout_time
+        end = max(RETURN_TIME, p.land_delay+hold)
+        if not state.owns_face and elapsed >= RETURN_TIME or elapsed >= end+FADE_TIME:
+            return LiftState()
+        u = max(0., min(1., (elapsed-end)/FADE_TIME))
+        fade = u*u*(3-2*u)
+        stage = 'return' if elapsed < RETURN_TIME else ('hold' if elapsed < end else 'fade')
+        if play.landed_at is None:
+            face = 'dizzy' if state.dizzy else ('surprised' if play.far else state.face)
+            arm = 'up' if play.far and not state.dizzy else play.arm[0]
+        else:
+            face = 'dizzy' if dizzy else 'angry'
+            arm = 'default'
+        if not state.owns_face:
+            arm = 'default'
+    play = replace(play, arm=_swap(play.arm, arm, now), leg=_swap(play.leg, 'tucked' if play.tucked else 'kick', now))
+    return replace(state, play=play, updated_at=now, offset=offset, roll=roll, stage=stage, face=face, fade=fade,
+                   body=spring_step(body, dt, 0., *((p.squash_hz, p.squash_damping) if play.landed_at is not None
+                                                    else (3., .7))),
+                   arm=spring_step(state.arm, dt, 0., 3., .7),
+                   head=spring_step(state.head, dt, 0., 3., .7),
+                   drop=spring_step(state.drop, dt, 0., 3., .7),
+                   leg=spring_step(state.leg, dt, 0., 3., .7))
