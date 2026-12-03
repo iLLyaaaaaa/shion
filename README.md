@@ -95,7 +95,7 @@ She doesn't read your code, doesn't go online, and doesn't chat with the AI on y
 - **Cheek pinch**: pinch a cheek and pull sideways; she puffs it out and bounces back on release, and gets sulky if you pinch repeatedly. **Pinch her cheek and pull up to pick her up and move her** (dragging her body does nothing): she stays where you drop her, a hard fling or dropping her on the taskbar makes her fall, and shaking her makes her dizzy. A hint appears once, about 10 seconds after first launch
 - Her cheek puffs out toward the side away from the screen edge she is near: put her down on the other half of the screen and she blinks and switches sides
 - While Claude works she holds a laptop and nods now and then
-- Open **Talk** and pick a preset conversation (no AI model involved)
+- Open **Interact** and pick a preset conversation (no AI model involved)
 - **Actions**: **Jump**, **Go to bed**, or **Rest at the desk**
 - Time-aware greetings: asks about breakfast in the morning, tells you to sleep late at night
 - **Affection**: grows slowly through headpats and talks; five levels unlock new talks and lines
