@@ -7188,5 +7188,162 @@
    "source": "assets/sprites/raw/v3/s7/working-hold-hand-up_gemini.jpg",
    "scale": 1.2169
   }
+ },
+ "lift_variants": {
+  "sources": {
+   "up": {
+    "file": "assets/sprites/raw/v3/v3.7/lift-arms-up_gemini.png",
+    "affine": [
+     1.001433,
+     0.0,
+     0.532438,
+     0.0,
+     1.001433,
+     -0.494356
+    ]
+   },
+   "limp": {
+    "file": "assets/sprites/raw/v3/v3.7/lift-arms-limp_gemini.png",
+    "affine": [
+     1.000078,
+     0.0,
+     -0.030504,
+     0.0,
+     1.000078,
+     -0.037233
+    ]
+   },
+   "tucked": {
+    "file": "assets/sprites/raw/v3/v3.7/lift-legs-tucked_gemini.png",
+    "affine": [
+     1.002616,
+     0.0,
+     -1.327928,
+     0.0,
+     1.002616,
+     -7.057537
+    ]
+   }
+  },
+  "parts": {
+   "leg_l_kick": {
+    "file": "lift/leg_l_kick.png",
+    "replaces": "leg_l",
+    "layer": "body",
+    "x": 340,
+    "y": 1036,
+    "size": [
+     200,
+     379
+    ],
+    "pivot": "hip_l"
+   },
+   "leg_r_kick": {
+    "file": "lift/leg_r_kick.png",
+    "replaces": "leg_r",
+    "layer": "body",
+    "x": 530,
+    "y": 1036,
+    "size": [
+     190,
+     380
+    ],
+    "pivot": "hip_r"
+   },
+   "body_lift": {
+    "file": "lift/body_lift.png",
+    "replaces": "body",
+    "layer": "body",
+    "x": 303,
+    "y": 633,
+    "size": [
+     477,
+     437
+    ]
+   },
+   "body_under_lift": {
+    "file": "lift/body_under_lift.png",
+    "replaces": "body_under",
+    "layer": "body",
+    "x": 306,
+    "y": 649,
+    "size": [
+     474,
+     417
+    ]
+   },
+   "arm_l_up": {
+    "file": "lift/arm_l_up.png",
+    "replaces": "arm_l",
+    "layer": "front",
+    "x": 153,
+    "y": 571,
+    "size": [
+     325,
+     246
+    ],
+    "pivot": "shoulder_l"
+   },
+   "arm_r_up": {
+    "file": "lift/arm_r_up.png",
+    "replaces": "arm_r",
+    "layer": "front",
+    "x": 665,
+    "y": 576,
+    "size": [
+     251,
+     251
+    ],
+    "pivot": "shoulder_r"
+   },
+   "arm_l_limp": {
+    "file": "lift/arm_l_limp.png",
+    "replaces": "arm_l",
+    "layer": "body",
+    "x": 247,
+    "y": 716,
+    "size": [
+     225,
+     359
+    ],
+    "pivot": "shoulder_l"
+   },
+   "arm_r_limp": {
+    "file": "lift/arm_r_limp.png",
+    "replaces": "arm_r",
+    "layer": "body",
+    "x": 661,
+    "y": 723,
+    "size": [
+     180,
+     353
+    ],
+    "pivot": "shoulder_r"
+   },
+   "leg_l_tucked": {
+    "file": "lift/leg_l_tucked.png",
+    "replaces": "leg_l",
+    "layer": "body",
+    "x": 302,
+    "y": 1036,
+    "size": [
+     280,
+     229
+    ],
+    "pivot": "hip_l"
+   },
+   "leg_r_tucked": {
+    "file": "lift/leg_r_tucked.png",
+    "replaces": "leg_r",
+    "layer": "body",
+    "x": 558,
+    "y": 1036,
+    "size": [
+     209,
+     319
+    ],
+    "pivot": "hip_r"
+   }
+  }
  }
 }
