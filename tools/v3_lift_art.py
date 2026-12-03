@@ -38,6 +38,8 @@ FIT = {"up": ((300, 420, 760, 560), (470, 720, 650, 1000), (320, 960, 770, 1060)
        "tucked": ((470, 700, 640, 1000), (440, 920, 740, 1045))}
 OUTLINE_DARK = 35      # 深色描边的最小通道，去白底时按它换算透明度
 OPEN = 5               # 去掉粘在轮廓上的头发描边短桩
+OUTLINE_RED = 28       # 描边是暗红（R 明显大于 B），布料是紫灰
+OUTLINE_WIDTH = 11     # 描边宽度上限
 DARK = 125             # 最大通道低于它算描边或深色布料
 Z_GROW = 5             # 衣身修补区 = 原手臂遮罩膨胀
 Z_FEATHER = 1.5
@@ -199,6 +201,23 @@ def rgba(rgb, alpha):
     return out
 
 
+def trim_stubs(rgb, mask, bg):
+    """举手的手压在头发上，头发的描边会连在手的描边外面：只留离填色（皮肤、白条、布料）不远的描边。"""
+    c = rgb.astype(int)
+    outline = (c[..., 0] - c[..., 2] >= OUTLINE_RED) & (c.max(-1) < 170) | (c.max(-1) < 60)
+    fill = nd.binary_opening(mask & ~outline, iterations=2)
+    labels, _ = nd.label(fill)
+    sizes = np.bincount(labels.ravel())
+    sizes[0] = 0
+    fill = np.isin(labels, np.flatnonzero(sizes >= 150))
+    # 贴白底的描边外沿还有一圈更深的，放宽几像素，免得切出黑点
+    reach = np.where(nd.distance_transform_edt(~bg) <= 5, OUTLINE_WIDTH + 4, OUTLINE_WIDTH)
+    kept = mask & (nd.distance_transform_edt(~fill) <= reach)
+    yy, xx = np.ogrid[-4:5, -4:5]
+    kept = nd.binary_opening(kept, xx * xx + yy * yy <= 18) | nd.binary_dilation(fill, iterations=2) & mask
+    return nd.binary_fill_holes(keep_largest(kept)) & mask
+
+
 def arm_slice(name, aligned, cut, bg):
     """外多边形里，从边界出发、穿过非描边像素能走到的都是底下的头发 / 裙子；剩下的就是袖子和手。"""
     shape = aligned.shape[:2]
@@ -212,6 +231,8 @@ def arm_slice(name, aligned, cut, bg):
     mask = outer & ~outside & ~bg
     mask = nd.binary_opening(mask, iterations=OPEN) | (core & outer)
     mask = nd.binary_fill_holes(keep_largest(mask)) & ~bg
+    if name.endswith("_up"):
+        mask = trim_stubs(aligned, mask, bg)
     soft = np.clip(nd.gaussian_filter(mask.astype(float), .9) * 1.5 - .25, 0, 1)
     near_bg = nd.binary_dilation(bg, iterations=3)
     weight = np.where(near_bg & nd.binary_dilation(mask, iterations=1), 1.0, soft)

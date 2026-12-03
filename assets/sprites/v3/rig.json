@@ -7276,10 +7276,10 @@
     "file": "lift/arm_l_up.png",
     "replaces": "arm_l",
     "layer": "front",
-    "x": 153,
+    "x": 162,
     "y": 571,
     "size": [
-     325,
+     316,
      246
     ],
     "pivot": "shoulder_l"
@@ -7289,10 +7289,10 @@
     "replaces": "arm_r",
     "layer": "front",
     "x": 665,
-    "y": 576,
+    "y": 578,
     "size": [
-     251,
-     251
+     248,
+     240
     ],
     "pivot": "shoulder_r"
    },
