@@ -32,6 +32,9 @@ class LiftParams:
     arm_hz: float = 5.
     arm_swing: float = 8.
     arm_phase: float = .9           # 两臂相位差（弧度）
+    arm_out: float = 18.            # 脸颊横拉很大时举手的两臂往外让开的角度
+    arm_out_from: float = 20.       # 横拉超过它才让（正常拎起不到 20）
+    arm_out_full: float = 120.
     leg_hz: float = 3.
     leg_swing: float = 10.
     ramp: float = .12               # 挣扎幅度淡入 / 淡出
@@ -318,6 +321,13 @@ def art_weights(current, now, swap_time):
     if u >= 1 or kind == previous:
         return ((kind, 1.),)
     return ((previous, min(1., 2*(1-u))), (kind, max(0., min(1., 2*u))))
+
+
+def arm_clearance(arm_swing, arm_art, pull, params):
+    """举手时按脸颊横拉量 pull 把两臂绕肩往外让；其他素材不动。"""
+    u = max(0., min(1., (pull-params.arm_out_from)/(params.arm_out_full-params.arm_out_from)))
+    out = params.arm_out*u*dict(arm_art).get('up', 0.)
+    return arm_swing[0]-out, arm_swing[1]+out
 
 
 def play_pose(state):

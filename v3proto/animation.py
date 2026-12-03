@@ -10,7 +10,7 @@ from .motion import Spring, blink_scale, breathing, limit_vector, release_step, 
 from .head_touch import HeadParameters, HeadState, knock_head, stroke_head, release_head, step_head
 from .stars import STAR_LIFETIME,MAX_STAR_BURSTS,make_star_burst
 from .lift import (LiftParams, LiftState, begin_lift, move_lift, release_lift, step_lift, start_play,
-                   play_pose)
+                   arm_clearance, play_pose)
 from .tickle import TickleState, stroke_tickle, release_tickle, step_tickle, TORSO_PIVOT, NECK_PIVOT
 from .motion import pivot_matrix, transform_point
 
@@ -429,6 +429,8 @@ class Animator:
         if self.lift.play is not None:
             (self.pose.arm_art, self.pose.leg_art,
              self.pose.arm_swing, self.pose.leg_swing) = play_pose(self.lift)
+            self.pose.arm_swing = arm_clearance(self.pose.arm_swing, self.pose.arm_art, -float(self.delta[0]),
+                                                self.lift.play.params)
         self.pose.body_roll = self.tickle.torso.position*(1-self.tickle.fade)
         if self.pose.body_roll:
             # Rotate the complete head around the waist along with the torso.

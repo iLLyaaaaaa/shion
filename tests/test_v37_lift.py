@@ -149,6 +149,26 @@ def test_swap_crossfade_never_goes_see_through():
     assert art_weights(("up", "limp", 0.), .06, .06) == (("up", 1.),)
 
 
+@pytest.mark.parametrize("pull,out", [(0., 0.), (20., 0.), (70., 9.), (120., 18.), (200., 18.)])
+def test_raised_arms_give_way_to_a_stretched_cheek(pull, out):
+    from v3proto.lift import arm_clearance
+    p = LiftParams()
+    assert arm_clearance((1., -1.), (("up", 1.),), pull, p) == pytest.approx((1 - out, -1 + out))
+    assert arm_clearance((1., -1.), (("limp", 1.),), pull, p) == (1., -1.)
+
+
+def test_held_stretch_moves_the_arms_out_in_the_animator():
+    def mean(pull):
+        a = Animator(quiet(expression="neutral"), now=0.)
+        if pull:
+            a.press((325., 586.), now=0.)
+            a.drag((325. - pull, 586.))
+        a.begin_lift((325., 586.), now=0., cheek=True)
+        return np.mean([a.advance(.01, now=i / 100).arm_swing for i in range(1, 201)][100:], axis=0)
+    out = mean(120) - mean(0)
+    assert out == pytest.approx((-18, 18), abs=.5)
+
+
 # ---- 钟摆 ----
 def test_pendulum_follows_acceleration_overshoots_and_stays_bounded():
     rows = run(lambda t: (min(t, .5) * 400, -60.), 4.)

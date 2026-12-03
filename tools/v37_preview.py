@@ -157,6 +157,7 @@ PULLS = ((0., 0.), (0., -24.), (-60., -12.), (-120., 0.))
 
 def cheeks(renderers, out):
     from v3proto.animation import Pose, Settings
+    from v3proto.lift import LiftParams, arm_clearance
     from v3proto.render import to_pil
     settings = Settings(expression="neutral", blink=False)
     for side, group in renderers.items():
@@ -165,8 +166,10 @@ def cheeks(renderers, out):
             folder.mkdir(parents=True, exist_ok=True)
 
             def frame(pull, swing=0.):
+                art = (("up", 1.),)
                 pose = Pose(pinch_delta=pull, reaction_face="angry", reaction_base="neutral",
-                            arm_art=(("up", 1.),), leg_art=(("kick", 1.),), arm_swing=(swing, -swing))
+                            arm_art=art, leg_art=(("kick", 1.),),
+                            arm_swing=arm_clearance((swing, -swing), art, -pull[0], LiftParams()))
                 return flatten(to_pil(renderer.render(settings, pose)), BG)
 
             row([frame(p) for p in PULLS], [str(p) for p in PULLS]).save(folder / "cheek-stretch.png")
