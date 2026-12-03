@@ -225,6 +225,7 @@ def test_removed_v2_snapshot_flags_are_rejected(flag, tmp_path, capsys):
 def test_gesture_and_side_choices_match_the_app_constants():
     from shion import app
     from shion.__main__ import main
+    assert set(app.LIFT_SNAPSHOTS) == {"lift-struggle", "lift-limp", "lift-tuck", "lift-dizzy"}
     assert app.GESTURES == ("pinch", "pat", "knock", "tickle", "lift") and app.SIDES == ("left", "right")
     for bad in (["--gesture", "cheek"], ["--side", "middle"]):
         with pytest.raises(SystemExit) as stop:

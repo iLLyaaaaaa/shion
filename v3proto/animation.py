@@ -10,6 +10,7 @@ from .motion import Spring, blink_scale, breathing, limit_vector, release_step, 
 from .head_touch import HeadParameters, HeadState, knock_head, stroke_head, release_head, step_head
 from .stars import STAR_LIFETIME,MAX_STAR_BURSTS,make_star_burst
 from .lift import (LiftParams, LiftState, begin_lift, move_lift, release_lift, step_lift, start_play,
+                   fall_lift, land_lift,
                    arm_clearance, play_pose)
 from .tickle import TickleState, stroke_tickle, release_tickle, step_tickle, TORSO_PIVOT, NECK_PIVOT
 from .motion import pivot_matrix, transform_point
@@ -206,6 +207,27 @@ class Animator:
         if now is not None:self.clock = max(self.clock, now)
         self.lift = release_lift(self.lift, self.clock)
 
+    def feed_lift(self, offset, logical_x, at):
+        """真实窗口每帧喂一次位移；at 是这一帧的终点时刻，不推进时钟（随后的 advance 推进）。"""
+        self.lift = move_lift(self.lift, offset, logical_x, at, False)
+
+    def fall_lift(self):
+        self.lift = fall_lift(self.lift)
+
+    def land_lift(self, distance):
+        landed = land_lift(self.lift, self.clock, distance)
+        if landed is self.lift:
+            return
+        self.lift = landed
+        if landed.play.far and landed.owns_face:
+            burst = (self.clock, make_star_burst((500.,150.), self.star_rng))
+            self._star_bursts = (self._star_bursts+(burst,))[-MAX_STAR_BURSTS:]
+
+    def rebase_lift(self, expression):
+        """收尾途中底表情换了：动作不中断，最后淡回新表情。"""
+        self.lift = replace(self.lift, base=expression)
+        self.settings.expression = self._last_expression = expression
+
     def _yield_lift(self):
         """New touches own the face while an already released root returns home."""
         if self.lift.active and self.lift.owns_face:
@@ -363,6 +385,8 @@ class Animator:
                     if play is not None:
                         cap = max(cap, play.params.hair_max*(1 if gain == 1 else 2))
                     pos = max(-cap,min(cap,s.position))
+                    if play is not None and n == 'ahoge':
+                        pos = max(pos, -play.params.ahoge_back)
                     self.springs[n] = Spring(pos, s.velocity if pos == s.position else 0)
             if not self.dragging and not (self.lift.held and self._lift_cheek):
                 self.delta, self.velocity = release_step(self.delta, self.velocity, step / self._rebound_time,

@@ -24,9 +24,13 @@ def affine_ok(pose) -> bool:
             and pose.reaction_face is None and not pose.star_effects)
 
 
-def render_affine(renderer, settings, pose):
+def render_affine(renderer, settings, pose, padding=(0, 0, 0, 0)):
     """与网格路径同一位置、同一种双线性采样；只是不做网格变形。"""
-    return _render_rotated(renderer, settings, pose)
+    from v3proto.lift import strip_art
+    from v3proto.render import HOLD
+    if settings.arms == HOLD and (pose.arm_art or pose.leg_art):
+        pose = strip_art(pose)
+    return _render_rotated(renderer, settings, pose, padding)
 
 
 # 纯平移时 Qt 会走整数像素快速拷贝，小数位移被吞掉（呼吸会一格一格跳）。
@@ -34,7 +38,7 @@ def render_affine(renderer, settings, pose):
 MIN_ROLL = 1e-4  # 度
 
 
-def _render_rotated(renderer, settings, pose):
+def _render_rotated(renderer, settings, pose, padding):
     from PySide6.QtCore import QPointF
     from PySide6.QtGui import QImage, QPainter
     from v3proto.lift import root_matrix
@@ -53,12 +57,19 @@ def _render_rotated(renderer, settings, pose):
     painter.translate(-rx, -ry)
     painter.drawImage(QPointF(0, 0), head)
     painter.end()
-    if any(pose.root_offset) or pose.root_roll:
-        scene = QImage(body.width(), body.height(), body.format())
+    if pose.arm_art:  # 举手在头前面，和网格路径一样最后再画一遍
+        painter = QPainter(body)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        renderer._draw_lift_front(painter, pose)
+        painter.end()
+    if any(padding) or any(pose.root_offset) or pose.root_roll:
+        left, top, right, bottom = padding
+        scene = QImage(round((renderer.rig.size[0] + left + right) * scale),
+                       round((renderer.rig.size[1] + top + bottom) * scale), body.format())
         scene.fill(0)
         painter = QPainter(scene)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        renderer._draw(painter, body, 0, 0, translation(0, 0) @ root_matrix(pose))
+        renderer._draw(painter, body, 0, 0, translation(left, top) @ root_matrix(pose))
         painter.end()
         body = scene
     return body

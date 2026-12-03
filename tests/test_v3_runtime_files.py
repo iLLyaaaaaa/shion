@@ -27,7 +27,7 @@ def trace(tmp_path_factory):
 
 def test_trace_covers_everything_it_claims(trace):
     from shion.pet_window import STATES
-    assert trace["ran"] == {"states": 2 * len(STATES), "gestures": 10}
+    assert trace["ran"] == {"states": 2 * len(STATES), "gestures": 18}
 
 
 def test_shipped_assets_equal_the_files_actually_opened(trace):

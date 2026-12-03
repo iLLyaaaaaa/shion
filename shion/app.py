@@ -333,6 +333,33 @@ class SnapshotScene:
 
 SNAPSHOT_BACKGROUNDS = {"white": "#FFFFFF", "dark": "#1E1E1E"}
 GESTURES = ("pinch", "pat", "knock", "tickle", "lift")
+# 拎起各阶段的静帧：名字 -> 取帧时刻（抓起后秒数）
+LIFT_SNAPSHOTS = {"lift-struggle": 1.06, "lift-limp": 4.0, "lift-tuck": 0.5, "lift-dizzy": 2.2}
+
+
+def apply_snapshot_lift(scene, name: str) -> None:
+    """拎起某一阶段的静帧：走真实窗口的路径（移动窗口、逐帧推进），只是不经过鼠标事件。"""
+    win, t = scene.win, scene.time
+    if not win._v3_settings.lift_motion:
+        raise ValueError("拎起新动作已用环境变量关掉")
+    win.advance_to(t[0])
+    origin = win.pos()
+    win._v3_start_lift()
+    win._dragging = win._drag_active = True
+    win.set_state("drag", animate=False)
+    end = LIFT_SNAPSHOTS[name]
+    start = t[0]
+    for i in range(1, round(end * 60) + 1):
+        s = i / 60
+        x, y = 0.0, -30 * min(1.0, s / 0.3)
+        if name == "lift-dizzy":
+            x = 70 * math.sin(s * math.tau * 1.6) * max(0.0, min(1.0, (2.0 - s) / 0.2))
+        elif name == "lift-tuck":
+            y = -30 - 600 * max(0.0, s - 0.3) if s > 0.3 else y
+        win.move(origin.x() + round(x), origin.y() + round(y))
+        t[0] = start + s
+        win.advance_to(t[0])
+    win.move(origin)
 SIDES = ("left", "right")
 
 
@@ -463,7 +490,8 @@ def _render_snapshot(
     at：切到该状态后第几秒的那一帧（用来检查晃动、呼吸）。squash：在 0 秒触发压扁。
     bubble：同时画出头顶的气泡；此时 at 是气泡打字的进度，at=0 表示显示完整台词。
     from_state：从指定精灵淡化到 state，用 at 检查过渡的中间帧。
-    gesture：pinch / pat / knock / tickle / lift，让动画器按确定性输入走到手势的第 at 秒。
+    gesture：pinch / pat / knock / tickle / lift，让动画器按确定性输入走到手势的第 at 秒；
+    LIFT_SNAPSHOTS 里的名字是拎起各阶段的固定静帧（不看 at）。
     side：left / right，鼓脸颊的一侧（不换边）。
     """
     # 不强制 offscreen：offscreen 平台没有任何字体，中文会变成方块；
@@ -478,6 +506,9 @@ def _render_snapshot(
         win._animator.squash(t[0], squash)
     if jump:
         win.jump()
+    elif gesture in LIFT_SNAPSHOTS:
+        apply_snapshot_lift(scene, gesture)
+        at = 0.0
     elif gesture:
         apply_snapshot_gesture(win, gesture, at)
     elif nod:

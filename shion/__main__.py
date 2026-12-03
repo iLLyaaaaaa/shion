@@ -75,7 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     motion = p.add_mutually_exclusive_group()
     motion.add_argument("--jump", action="store_true", help="截图用：0 秒时触发原地跳")
     motion.add_argument("--nod", action="store_true", help="截图用：working 在 0 秒点头，配合 --at 0～0.4")
-    motion.add_argument("--gesture", choices=["pinch", "pat", "knock", "tickle", "lift"],
+    motion.add_argument("--gesture", choices=["pinch", "pat", "knock", "tickle", "lift",
+                                          "lift-struggle", "lift-limp", "lift-tuck", "lift-dizzy"],
                         help="截图用：捏脸 / 摸头 / 敲头 / 挠痒 / 拎起，让动画器走到手势的第 --at 秒")
     p.add_argument("--side", choices=["left", "right"], default=None, help="截图用：鼓脸颊的一侧（不自动换边）")
     p.add_argument("--snapshot-bg", choices=["white", "dark"], help="截图用：铺纯白或深色底")

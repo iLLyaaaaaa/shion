@@ -431,6 +431,8 @@ def check_bundle(bundle: Path, evidence: Path, expected_version: str) -> dict:
             require({"work-typing-frame", "work-prop-book-image", "work-prop-magnifier-image",
                      "work-prop-terminal-image", "work-prop-telescope-image"} <= set(v3["checks"]),
                     "frozen-typing-and-prop-assets")
+            require({"lift-art-not-read-before-lift", "lift-art-all-read", "lift-tuck-right-pose"} <= set(v3["checks"]),
+                    "frozen-lift-assets")
             shutil.copy2(v3_json, evidence / v3_json.name)
             report["v3"] = {key: v3[key] for key in ("scipy", "pillow", "opened_count", "scene_widths")}
             report["v3"]["seconds"] = round(time.monotonic() - started, 1)

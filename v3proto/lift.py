@@ -19,6 +19,16 @@ OFFSET_X = 240.0
 OFFSET_Y = (-220.0, 40.0)
 
 
+# 真实窗口的初值（逻辑像素，3.7 S2；打包版真机上再按手感调）
+WINDOW_BIG_SPEED = 600.      # 像素/秒
+WINDOW_BIG_DISTANCE = 90.    # big_window 秒内
+WINDOW_TUCK_SPEED = 350.     # 向上，像素/秒
+WINDOW_VELOCITY_CAP = 3000.  # 像素/秒；远在摆角被 tanh 限住之后
+WINDOW_SWING_KICK = .16      # 度/秒 每 像素/秒
+WINDOW_SWING_DRAG = .004     # 度 每 像素/秒
+WINDOW_FAR_DISTANCE = 300.   # 摔得远
+
+
 @dataclass(frozen=True)
 class LiftParams:
     """3.7 拎起动作的全部参数。距离是 rig 像素，速度是 rig 像素 / 秒，角度是度。"""
@@ -48,6 +58,7 @@ class LiftParams:
     swing_kick: float = .113        # 每 1 rig 像素/秒 的速度变化给的角速度（度/秒）
     swing_drag: float = .004        # 匀速移动时的拖后角（度 / (像素/秒)）
     velocity_tau: float = .06
+    velocity_cap: float = 2200.     # 横向速度上限，滤掉一帧的跳点
     stop_grace: float = .05         # 这么久没有新位置就认为指针停了
     stop_tau: float = .10
     # 比身体晚半拍
@@ -56,6 +67,7 @@ class LiftParams:
     leg_lag: float = .8
     arm_lag: float = 1.
     hair_lag: float = .45
+    ahoge_back: float = 4.          # 呆毛往后（负角）的上限：再大就碰到头部画布顶边被削平
     hair_max: float = 5.            # 拎起时头发 / 缎带的角度上限
     # 落地
     land_delay: float = .22         # 原型没有真实窗口：松手后这么久算碰到地面
@@ -66,6 +78,17 @@ class LiftParams:
     far_distance: float = 150.      # 下落距离大
     dizzy_time: float = DIZZY_HOLD
     substep: float = 1/240
+    # 真实窗口：落地由宿主通知（fall_lift / land_lift），下落距离是逻辑像素
+    window_landing: bool = False
+
+    def for_window(self, scale):
+        """真实窗口用的参数。scale = 逻辑像素 / rig 像素。输入阈值按固定的逻辑像素定（各档身高反应相同），
+        这里换成 rig 像素；Qt 逻辑坐标已除过 DPR，所以与 DPR 无关。"""
+        return replace(self, window_landing=True, squash=0.,
+                       big_speed=WINDOW_BIG_SPEED/scale, big_distance=WINDOW_BIG_DISTANCE/scale,
+                       tuck_speed=WINDOW_TUCK_SPEED/scale, velocity_cap=WINDOW_VELOCITY_CAP/scale,
+                       swing_kick=WINDOW_SWING_KICK*scale, swing_drag=WINDOW_SWING_DRAG*scale,
+                       far_distance=WINDOW_FAR_DISTANCE)
 
 
 @dataclass(frozen=True)
@@ -85,6 +108,7 @@ class LiftPlay:
     leg: tuple = ('kick', 'kick', -1e9)
     drop: float = 0.                # 松手时离地的高度
     landed_at: float | None = None
+    airborne: bool = False          # 真实窗口松手后正在下落
 
     @property
     def far(self):
@@ -221,9 +245,32 @@ def release_lift(state, now):
     state = step_lift(state, now)
     play = state.play
     if play is not None:
-        play = replace(play, phase='return', phase_at=now, drop=max(0., -state.offset[1]))
+        play = replace(play, phase='return', phase_at=now,
+                       drop=0. if play.params.window_landing else max(0., -state.offset[1]))
     return replace(state, play=play, released_at=now, stage='return',
                    release_offset=state.offset, release_roll=state.roll, velocity=0.)
+
+
+def fall_lift(state):
+    """真实窗口开始下落：空中举手 + 惊讶（晃晕的仍是晕脸）。"""
+    play = state.play
+    if play is None or state.held or play.landed_at is not None or play.airborne:
+        return state
+    return replace(state, play=replace(play, airborne=True))
+
+
+def land_lift(state, now, distance):
+    """真实窗口着地（慢放时松手即着地，distance=0）。"""
+    play = state.play
+    if play is None or state.held or play.landed_at is not None:
+        return state
+    return replace(state, play=replace(play, phase='land', phase_at=now, landed_at=now, drop=distance,
+                                       tucked=False, airborne=False))
+
+
+def strip_art(pose):
+    """去掉整套拎起素材（抱着电脑，或素材还没读好）：手、腿、衣身都用原零件。"""
+    return replace(pose, arm_art=(), leg_art=(), arm_swing=(0., 0.), leg_swing=(0., 0.))
 
 
 def step_lift(state, now):
@@ -292,7 +339,7 @@ def _move_play(play, offset, now):
     dt = now-at
     if dt > 1e-6:
         mix = 1-math.exp(-dt/p.velocity_tau)
-        speed = max(-2200., min(2200., (offset[0]-x)/dt))
+        speed = max(-p.velocity_cap, min(p.velocity_cap, (offset[0]-x)/dt))
         dv = (speed-play.vx)*mix
         vy = play.vy+((offset[1]-y)/dt-play.vy)*mix
         play = replace(_kick(play, dv), vx=play.vx+dv, vy=vy)
@@ -401,7 +448,7 @@ def _step_play(state, now):
         else:
             offset = (0., 0.)
         roll = Spring(play.roll, play.theta.velocity) if elapsed < RETURN_TIME else Spring()
-        if play.landed_at is None and elapsed >= p.land_delay:
+        if play.landed_at is None and not p.window_landing and elapsed >= p.land_delay:
             play = replace(play, landed_at=state.released_at+p.land_delay, phase='land',
                            phase_at=state.released_at+p.land_delay, tucked=False)
             body = Spring(body.position, body.velocity+p.squash)
@@ -409,13 +456,21 @@ def _step_play(state, now):
             offset = (offset[0], min(0., offset[1]) if state.release_offset[1] < 0 else offset[1])
         dizzy = state.dizzy or play.far
         hold = p.dizzy_time if dizzy else p.pout_time
-        end = max(RETURN_TIME, p.land_delay+hold)
+        if not p.window_landing:
+            end = max(RETURN_TIME, p.land_delay+hold)
+        elif play.landed_at is None:
+            end = math.inf  # 还没着地：一直等宿主通知
+        else:
+            end = max(RETURN_TIME, play.landed_at-state.released_at+hold)
         if not state.owns_face and elapsed >= RETURN_TIME or elapsed >= end+FADE_TIME:
             return LiftState()
         u = max(0., min(1., (elapsed-end)/FADE_TIME))
         fade = u*u*(3-2*u)
         stage = 'return' if elapsed < RETURN_TIME else ('hold' if elapsed < end else 'fade')
-        if play.landed_at is None:
+        if play.landed_at is None and play.airborne:
+            face = 'dizzy' if state.dizzy else 'surprised'
+            arm = 'up'
+        elif play.landed_at is None:
             face = 'dizzy' if state.dizzy else ('surprised' if play.far else state.face)
             arm = 'up' if play.far and not state.dizzy else play.arm[0]
         else:

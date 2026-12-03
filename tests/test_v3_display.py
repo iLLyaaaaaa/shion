@@ -293,9 +293,9 @@ def _blink_frames(w, t, seconds):
         seen.append(pose.eye_scale)
         return original(settings, pose, **kw)
 
-    def affine(renderer, settings, pose):  # 头发静止时走仿射路径
+    def affine(renderer, settings, pose, *args):  # 头发静止时走仿射路径
         seen.append(pose.eye_scale)
-        return original_affine(renderer, settings, pose)
+        return original_affine(renderer, settings, pose, *args)
     w._v3_renderer.render = render
     vw.render_affine = affine
     try:

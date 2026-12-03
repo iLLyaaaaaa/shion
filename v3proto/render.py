@@ -15,7 +15,7 @@ from dataclasses import replace
 from .animation import Pose, Settings
 from .motion import bend_inverse, pivot_matrix, transform_point, translation, rooted_rotation_inverse
 from .face import brows_image, without_brows, eye_image
-from .lift import root_matrix
+from .lift import root_matrix, strip_art
 from .tickle import in_belly
 
 
@@ -348,8 +348,10 @@ class Renderer:
                 qimage(background.resize(target,Image.Resampling.LANCZOS)),eyes)
 
     def render(self, settings: Settings, pose: Pose, *, padding=(0, 0, 0, 0)) -> QImage:
-        if settings.arms == HOLD and (pose.arm_degrees or pose.arm_art):
-            pose = replace(pose, arm_degrees=0., arm_art=())  # 抱着电脑：捏脸挣扎、挠痒躲闪、拎起抬手都不动手臂
+        if settings.arms == HOLD and (pose.arm_art or pose.leg_art):
+            pose = strip_art(pose)  # 拎起素材整套跳过，免得衣身、腿和电脑配不上
+        if settings.arms == HOLD and pose.arm_degrees:
+            pose = replace(pose, arm_degrees=0.)  # 抱着电脑：捏脸挣扎、挠痒躲闪都不动手臂
         image = self._render_rig(settings,pose)
         left, top, right, bottom = padding
         if any(padding) or any(pose.root_offset) or pose.root_roll:
@@ -447,6 +449,14 @@ class Renderer:
             p=self.rig.data['lift_variants']['parts'][name]
             self.lift_textures[name]=Texture(self.rig.lift_image(name),(p['x'],p['y']),self.scale,2)
         return self.lift_textures[name]
+
+    def load_lift_art(self):
+        """一次备齐拎起变体的纹理（后台线程可用）；原图用完就放掉。返回 {变体名: Texture}。"""
+        parts=self.rig.data['lift_variants']['parts'];out={}
+        for name,p in parts.items():
+            out[name]=Texture(self.rig.lift_image(name),(p['x'],p['y']),self.scale,2)
+        for p in parts.values():_LIFT_ART.pop(self.rig.path.parent/p['file'],None)
+        return out
 
     def _typing_texture(self):
         if self.typing_up_texture is None:

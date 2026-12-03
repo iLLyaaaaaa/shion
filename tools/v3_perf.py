@@ -191,6 +191,17 @@ def drive_v3(win, scenario, t, state):
             a.begin_lift((325., 586.), cheek=True)
         x = 130 * math.sin(t * math.tau * .8)
         a.move_lift((x, -120.), x * .4)
+    elif scenario == 'lift-motion':
+        # 3.7：真实窗口被拖着走，8 秒一轮：大幅左右甩 2 秒（挣扎、钟摆）→ 上下快提（缩腿）→ 停住（放弃）
+        if not win._v3_lifting:
+            state['origin'] = win.pos()
+            win._v3_start_lift()
+            win._dragging = win._drag_active = True
+            win.set_state('drag')
+        u = t % 8
+        x = 120 * math.sin(u * math.tau * .9) if u < 2 else 0
+        y = -120 + (60 * math.sin(u * math.tau * 1.2) if 2 <= u < 4 else 0)
+        win.move(state['origin'].x() + round(x), state['origin'].y() + round(y))
 
 
 def matrix(args):

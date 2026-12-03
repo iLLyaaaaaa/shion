@@ -153,6 +153,9 @@ def draw_key(expression: str, pose, texture_scale: float, frame_key: tuple, arms
         tuple(_q(v, position) for v in pose.root_offset),
         arms,
         typing_up,
+        tuple((name, _q(w, _RATIO_STEP)) for name, w in pose.arm_art),
+        tuple((name, _q(w, _RATIO_STEP)) for name, w in pose.leg_art),
+        tuple(_q(v, _ANGLE_STEP) for v in (*pose.arm_swing, *pose.leg_swing)),
     )
 
 

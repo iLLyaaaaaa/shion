@@ -133,6 +133,24 @@ def run_checks() -> dict:
     finally:
         right.close()
 
+    # 6. 拎起新素材：第一次拎起前不读；两侧各走四个阶段，变体都在包里且真的用上
+    require(not any("/v3/lift/" in name for name in opened), "lift-art-not-read-before-lift")
+    arts = {"lift-struggle": ("arm_art", "up"), "lift-limp": ("arm_art", "limp"),
+            "lift-tuck": ("leg_art", "tucked"), "lift-dizzy": ("arm_art", "limp")}
+    for side in ("left", "right"):
+        for name, (field, kind) in arts.items():
+            lifted = app.SnapshotScene("idle", 200, side=side)
+            try:
+                app.apply_snapshot_lift(lifted, name)
+                parts = lifted.win._v3_rig.data["lift_variants"]["parts"]
+                require(set(lifted.win._v3_renderer.lift_textures) == set(parts), f"{name}-{side}-art")
+                require(dict(getattr(lifted.win._v3_pose, field)).get(kind, 0) == 1.0, f"{name}-{side}-pose")
+                require(_array(lifted.render()).size > 0, f"{name}-{side}-render")
+            finally:
+                lifted.close()
+    require({f"assets/sprites/v3/{p['file']}" for p in parts.values()}
+            <= {name.removeprefix("_internal/") for name in opened}, "lift-art-all-read")
+
     # 5. 打字抬手帧和四个道具气泡：素材在包里能读出来、画得出来
     from shion.work_motion import PROP_OF_KIND
     for name in ("typing-up", *(f"prop-{prop}" for prop in PROP_OF_KIND.values())):

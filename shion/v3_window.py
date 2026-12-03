@@ -9,10 +9,13 @@
 from __future__ import annotations
 
 import gc
+import logging
 import math
 import os
+import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import Future
 from dataclasses import replace
 
 import numpy as np
@@ -34,10 +37,15 @@ from shion.v3_prewarm import BLINK_LEVELS, Prewarmer, quantize_eye
 from shion.work_faces import (ALIAS_PREFIX, EYE_DROP, WORK_FACES, alias_name, face_alias,
                               register_work_faces)
 from shion.work_motion import Motion, WorkMotion
+from v3proto.lift import LiftParams, root_matrix, strip_art
+from v3proto.motion import pivot_matrix
 from shion.v3_scene_view import SceneImages, SceneOverlay, V3SleepZ, local_origin
 
 RENDERER_CACHE = 2  # 每侧最多两份（换屏 DPR 来回不重建）
 AUTO_SIDE_ENV = "SHION_V3_AUTO_SIDE"  # 换边默认打开（S8 起用画好的右鼓素材）；设为 0 固定左鼓
+LIFT_MOTION_ENV = "SHION_V3_LIFT_MOTION"  # 3.7 拎起新动作默认打开；设为 0 用旧的（对照、排错）
+LIFT_FEED_DT = 0.004   # 秒：比这更密的额外刷新不喂拎起位移，留到下一帧一起算
+LIFT_PADDING = (48.0, 72.0, 48.0, 64.0)  # rig 像素：拎起倾斜时画布四边要多留的地方（左、上、右、下）
 SIDE_STABLE_SECONDS = 0.5   # 位置/尺寸/屏幕连续这么久不变、也没在互动，才算“停稳”
 SIDE_IDLE_RELEASE = 300.0   # 换走后旧侧闲置这么久就释放（rig、渲染器、预热缓存）
 SIDE_SWAP_AT = 0.05         # 眨眼开始后这么久（闭眼最深在 0.06 秒）换边
@@ -58,6 +66,8 @@ SWAY_DEGREES = 2.0  # 轻摆满幅（原型默认值）
 LEAD = 0.07  # 秒：眨眼、轻摆开始前提前提速
 POSE_EASE_TAU = 0.12  # 秒：状态姿态切换的缓动时间常数（约 0.35 秒到位）
 SCENE_CACHE = 6  # scene 图像缓存：三个 scene × 两种尺寸/DPR
+
+log = logging.getLogger("shion.v3")
 
 _RIGS: dict[str, object] = {}
 # 测试可换成同步执行器；None 表示共用的后台线程
@@ -92,6 +102,21 @@ def _build_side(rig, side, scale):
     if rig is None:
         rig = load_rig(side)
     return rig, Renderer(rig, scale)
+
+
+def _run_once(fn) -> Future:
+    """一次性后台线程：不进预热队列（启动时它可能要排几秒）。"""
+    if PREWARM_EXECUTOR is not None:
+        return PREWARM_EXECUTOR.submit(fn)
+    future = Future()
+
+    def run():
+        try:
+            future.set_result(fn())
+        except Exception as error:  # 交给主线程处理
+            future.set_exception(error)
+    threading.Thread(target=run, name="v3-lift-art", daemon=True).start()
+    return future
 
 
 _QUIT_HOOKED = False
@@ -165,11 +190,15 @@ class V3PetWindow(PetWindow):
         self._v3_prewarmers: dict[tuple, Prewarmer] = {}
         # 捏脸、敲头、摸头、挠痒（S3）和拎脸颊（S4）都用 V3 手势。
         self._v3_settings = Settings(expression="neutral", pinch=True, knock=True,
-                                     pat=True, lift=True, tickle=True)
+                                     pat=True, lift=True, tickle=True,
+                                     lift_motion=os.environ.get(LIFT_MOTION_ENV) != "0")
         self._v3_lifting = False
         self._v3_skip_refresh = False
         self._v3_lift_origin = QPoint()
         self._v3_lift_dizzy = False
+        self._v3_fall_from = None  # 这次下落开始时的窗口 y
+        self._v3_image_pad = (0.0, 0.0, 0.0, 0.0)
+        self._v3_image_rise = 0.0
         self._v3_idle_moved = False
         self._v3_ignored_sent = False
         self._v3_belly_tickled = False
@@ -594,6 +623,7 @@ class V3PetWindow(PetWindow):
             self._v3_mask_force = True
             self._v3_mask_state = self.sprite_name
         self._v3_base_expression = expression
+        expression = self._v3_lift_expression(expression, shown)
         self._v3_settings.expression = expression
         dt = 0.0 if self._v3_clock is None else min(MAX_DT, max(0.0, now - self._v3_clock))
         self._v3_clock = now
@@ -603,6 +633,7 @@ class V3PetWindow(PetWindow):
         if animator.interaction_active:
             self._v3_sway.force(now)
         self._v3_settings.sway_degrees = SWAY_DEGREES * self._v3_sway.value(now)
+        self._v3_lift_step(dt)
         pose = animator.advance(dt)
         if animator.lift.active:
             pose.root_offset = (0.0, 0.0)  # 窗口自己在动；root_roll / 身体 / 手臂照常
@@ -610,6 +641,8 @@ class V3PetWindow(PetWindow):
         pose, posing = self._v3_state_pose(pose, now, dt)
         pose, expression, work_moving, overlay = self._v3_apply_work(pose, expression)
         posing = posing or work_moving
+        if (pose.arm_art or pose.leg_art) and (self._v3_settings.arms == "hold" or not self._v3_lift_art_ready()):
+            pose = strip_art(pose)
         scene_sig = self._v3_scene_update(now, f, raw)
         scene_w = self._v3_scene_w
         self._v3_side_step(now)
@@ -670,14 +703,17 @@ class V3PetWindow(PetWindow):
             else:
                 self._v3_deferred_run = 0
                 self._v3_key = key
+                pad = self._v3_padding(pose)
                 if still:
-                    image = render_affine(self._v3_renderer, self._v3_settings, pose)
+                    image = render_affine(self._v3_renderer, self._v3_settings, pose, pad)
                     stats["affine"] += 1
                 else:
-                    image = self._v3_renderer.render(self._v3_settings, pose)
+                    image = self._v3_renderer.render(self._v3_settings, pose, padding=pad)
                     stats["mesh"] += 1
                 image.setDevicePixelRatio(self._v3_dpr)
                 self._v3_image = image
+                self._v3_image_pad = pad
+                self._v3_image_rise = self._v3_lift_rise(pose)
                 stats["rendered"] += 1
         # 遮罩最多 10 次/秒；但 V2 帧（倾斜/压扁/跳）快速变化时轮廓每帧都在动，遮罩滞后会
         # 把落地回弹时伸出遮罩的头发尖裁掉（看起来闪一下），这时才每帧重建。
@@ -1025,7 +1061,7 @@ class V3PetWindow(PetWindow):
         foot_x, foot_y = self._v3_rig.v3_foot
         s = self._v3_scale
         gap = self._height * V2_FOOT_GAP_RATIO
-        return np.array([p.x() / s + foot_x, (p.y() + gap) / s + foot_y])
+        return np.array([p.x() / s + foot_x, (p.y() + gap + self._v3_image_rise) / s + foot_y])
 
     # ---- 姿势变体里的命中、锚点（S9）----
     def _v3_scene_active(self):
@@ -1196,8 +1232,19 @@ class V3PetWindow(PetWindow):
 
     def _v3_begin_lift(self, e) -> None:
         """脸颊上向上拖：V3 拎起反应 + 真实窗口跟着走（父类拖动：移动、下落、夹边、信号）。"""
+        self._v3_start_lift()
+        super().mouseMoveEvent(e)  # drag_started 在这里发，此时 lifting 已为 True
+        self._animator.set_drag(False)  # V2 的拖动倾斜让给 V3 的 root_roll，不叠加
+        self._v3_lift_follow()
+        self._refresh(self._clock())
+
+    def _v3_start_lift(self) -> None:
         a = self._v3_animator
         self._v3_scene_cut()      # 姿势变体：立刻切回站姿（不淡化），窗口恢复站姿宽度
+        if not a.lift.active and self._v3_base_expression is not None:
+            self._v3_settings.expression = self._v3_base_expression  # 工作小动作的派生表情不当底表情
+        self._v3_settings.lift_params = LiftParams().for_window(self._v3_scale)
+        self._v3_fall_from = None
         a.advance(0)
         point = self._v3_press_point
         pivot = self._v3_renderer.rig_point(point, a.pose) if point is not None else point
@@ -1205,10 +1252,92 @@ class V3PetWindow(PetWindow):
         self._v3_cheek_started = False  # 捏脸转拎起：松手不再说 cheek_release
         self._v3_lifting = True
         self._v3_lift_origin = self.pos()
-        super().mouseMoveEvent(e)  # drag_started 在这里发，此时 lifting 已为 True
-        self._animator.set_drag(False)  # V2 的拖动倾斜让给 V3 的 root_roll，不叠加
-        self._v3_lift_follow()
-        self._refresh(self._clock())
+        if self._v3_settings.lift_motion:
+            self._v3_lift_art_ready()  # 这时才开始读拎起素材
+
+    def _v3_lift_art_ready(self) -> bool:
+        """当前渲染器的拎起素材备好了没有；没开始读就放到后台读。读失败：这个渲染器不用新素材。"""
+        renderer = self._v3_renderer
+        job = getattr(renderer, "v3_lift_job", None)
+        if job is None:
+            job = renderer.v3_lift_job = _run_once(renderer.load_lift_art)
+        if renderer.lift_textures:
+            return True
+        if not job.done() or getattr(renderer, "v3_lift_failed", False):
+            return False
+        try:
+            renderer.lift_textures = job.result()
+        except Exception as error:
+            renderer.v3_lift_failed = True
+            log.warning("拎起素材读取失败，沿用原来的手脚", exc_info=error)
+            return False
+        return True
+
+    def _v3_lift_expression(self, expression: str, shown: str) -> str:
+        """拎起演着时底表情不跟着 drag 状态变（换表情会让动画器取消拎起）；
+        松手后换到新状态时只换淡回去的目标。"""
+        lift = self._v3_animator.lift
+        if not (lift.active and lift.owns_face):
+            return expression
+        if lift.held or self.sprite_name == "drag" or shown == "drag":
+            return lift.base
+        if expression != lift.base:
+            self._v3_animator.rebase_lift(expression)
+        return expression
+
+    def _v3_lift_step(self, dt: float) -> None:
+        """每帧一次：把真实窗口的位移喂给钟摆；松手后告诉动画器在下落还是着地了。"""
+        a = self._v3_animator
+        lift = a.lift
+        if lift.play is None:
+            return
+        if lift.held:
+            if self._v3_lifting and dt >= LIFT_FEED_DT:
+                disp = self.pos() - self._v3_lift_origin
+                s = self._v3_scale
+                a.feed_lift((disp.x() / s, disp.y() / s), float(disp.x()), a.clock + dt)
+        elif lift.play.landed_at is None:
+            if self._falling:
+                a.fall_lift()
+            elif not self._dragging:
+                start = None if self._caught_fall else self._v3_fall_from
+                a.land_lift(0.0 if start is None else max(0.0, float(self.y() - start)))
+
+    def start_fall(self) -> None:
+        if not self._falling:
+            self._v3_fall_from = self.y()
+        super().start_fall()
+
+    def _v3_lift_rise(self, pose) -> float:
+        """倾斜时脚尖会低过窗口底边（260 / 320 高满摆时 1～2 像素）：超出多少就把画面往上挪多少（逻辑像素）。"""
+        if not pose.root_roll:
+            return 0.0
+        rig = self._v3_rig
+        feet = getattr(rig, "v3_feet", None)
+        if feet is None:
+            feet = rig.v3_feet = {name: self._foot_points(rig, name) for name in ("leg_l", "leg_r")}
+        root = root_matrix(pose)
+        lowest = -math.inf
+        for index, (name, points) in enumerate(feet.items()):
+            leg = pivot_matrix(rig.pivots[rig.parts[name]["pivot"]], pose.leg_swing[index])
+            lowest = max(lowest, float(((root @ leg)[1] @ points).max()))
+        room = (MARGIN_BOTTOM + self._height * V2_FOOT_GAP_RATIO - 3.0) / self._v3_scale
+        return max(0.0, lowest - rig.v3_foot[1] - room) * self._v3_scale
+
+    @staticmethod
+    def _foot_points(rig, name):
+        """一条腿每隔几列的最低不透明点（rig 坐标，齐次列向量）。"""
+        part = rig.parts[name]
+        alpha = np.asarray(rig.images[name])[..., 3] > 60
+        columns = [x for x in range(0, alpha.shape[1], 4) if alpha[:, x].any()]
+        ys = [np.nonzero(alpha[:, x])[0].max() + 1 for x in columns]
+        return np.array([[x + part["x"] for x in columns], [y + part["y"] for y in ys], [1.0] * len(columns)])
+
+    def _v3_padding(self, pose) -> tuple:
+        if not pose.root_roll:
+            return (0.0, 0.0, 0.0, 0.0)
+        scale = self.v3_texture_scale
+        return tuple(math.ceil(v * scale) / scale for v in LIFT_PADDING)  # 凑整设备像素，不多模糊一次
 
     def _v3_scene_cut(self) -> None:
         """拎起前：scene 不淡化，直接收掉（权重 0、家具窗隐藏、窗口宽度恢复、金星清掉）。"""
@@ -1225,6 +1354,8 @@ class V3PetWindow(PetWindow):
         self._v3_key = None
 
     def _v3_lift_follow(self) -> None:
+        if self._v3_animator.lift.play is not None:
+            return  # 新动作由 _v3_lift_step 每帧喂：动画时钟一帧才走一次，按事件喂会漏算速度
         disp = self.pos() - self._v3_lift_origin
         s = self._v3_scale
         # 画面不再平移（窗口自己在动），位移只用来算速度、倾斜和晃晕。
@@ -1483,7 +1614,8 @@ class V3PetWindow(PetWindow):
             p.rotate(f.angle)
             p.scale(f.sx, f.sy)
             gap = self._height * V2_FOOT_GAP_RATIO
-            p.drawImage(QPointF(-foot_x * s, -gap - foot_y * s), self._v3_image)
+            left, top = self._v3_image_pad[:2]
+            p.drawImage(QPointF(-(foot_x + left) * s, -gap - (foot_y + top) * s - self._v3_image_rise), self._v3_image)
             p.restore()
         if w > 0.0:
             self._draw_scene(p, w)

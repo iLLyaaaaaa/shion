@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 V3_JSON = ("rig.json", "slice_map.json", "scenes/scenes.json")
-V3_PNG_DIRS = ("expressions", "interactions", "slices", "underlays", "right", "scenes", "props")
+V3_PNG_DIRS = ("expressions", "interactions", "slices", "underlays", "right", "scenes", "props", "lift")
 # 取证（build/v300/r4/trace.json）确认运行期从不读的 expressions 文件：
 # 整脸源图 expr_<表情>.png（只有 rig.json 的 expression_sources 记来源，运行读的是 _eye_l/_eye_r/_mouth 零件）
 # 和旧的 pink_cleanup.png（rig 实际用 manual_reference_patch.png）。
