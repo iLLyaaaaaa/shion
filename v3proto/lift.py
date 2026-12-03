@@ -22,7 +22,7 @@ OFFSET_Y = (-220.0, 40.0)
 @dataclass(frozen=True)
 class LiftParams:
     """3.7 拎起动作的全部参数。距离是 rig 像素，速度是 rig 像素 / 秒，角度是度。"""
-    limp_face: str = 'teary'        # 放弃阶段的脸：teary / bored
+    limp_face: str = 'bored'        # 放弃阶段的脸（用户选 bored；teary 备选）
     grab_time: float = .20
     struggle_time: float = 2.5      # 抓起后的挣扎
     restart_time: float = 1.5       # 放弃后又被大幅移动：再挣扎这么久

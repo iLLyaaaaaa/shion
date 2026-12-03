@@ -112,12 +112,12 @@ def test_grab_struggle_limp_sequence_and_faces():
     at = lambda s: next(r for r in rows if r[0] >= s)
     assert at(.1)[1].reaction_face == "surprised"
     assert at(1.)[1].reaction_face == "angry" and at(1.)[1].arm_art == (("up", 1.),)
-    assert at(3.5)[1].reaction_face == "teary" and at(3.5)[1].arm_art == (("limp", 1.),)
+    assert at(3.5)[1].reaction_face == "bored" and at(3.5)[1].arm_art == (("limp", 1.),)
     swings = [p.arm_swing[0] for t, p, _ in rows if .5 < t < 2.4]
     assert max(swings) > 7 and min(swings) < -7 and max(map(abs, swings)) <= 8
     legs = [p.leg_swing for t, p, _ in rows if .5 < t < 2.4]
     assert max(l for l, _ in legs) > 8 and all(l * r <= 1e-6 for l, r in legs)  # 交替踢
-    assert run(lambda t: (0., -60.), 3.5, settings=quiet(lift_params=LiftParams(limp_face="bored")))[-1][1].reaction_face == "bored"
+    assert run(lambda t: (0., -60.), 3.5, settings=quiet(lift_params=LiftParams(limp_face="teary")))[-1][1].reaction_face == "teary"
 
 
 def test_big_move_restarts_struggle_but_small_one_does_not():
