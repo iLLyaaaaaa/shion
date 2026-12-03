@@ -4,6 +4,17 @@
 
 ## 当前状态总览
 
+### 2026-12-03 诗音 3.6.0 · 已发布
+
+- `origin/master` 从 `32e34fa` 快进到 `db8d8b7`（15 个提交），附注标签 `v3.6.0` 指向 `db8d8b7`（标签作者 noreply）。只推了 `master` 和 `v3.6.0`，没推 `backup`。
+- [Shion 3.6.0](https://github.com/iLLyaaaaaa/shion/releases/tag/v3.6.0) 于 2026-12-03T02:32:41Z（UTC）发布，标为 Latest，正文是 `build/release-notes-3.6.0.md`（菜单名已改）。附件 `Shion-3.6.0-win64.zip` 75,469,908 字节，GitHub 记录和从公开地址重新下载算出的 SHA-256 都是 `da6cdc3522be10ccf2c782de36f7166aa609b4835001f4ebbd88defdee5e11a0`，与本地包一致。
+- 推送前检查（15 个提交，56 个文件，新增 1006 行）：身份全是 noreply，提交说明邮箱只有 `noreply@anthropic.com`；新增行里密钥、私钥、凭据赋值、邮箱、用户目录、手机号 / 证件号、本机用户名和机器名 0 命中（规则都用对照样例验过会命中；没装 gitleaks）；新增二进制只有三张周报图（没有文本块）；最大文件 358 KB；已跟踪却被忽略的 0。ZIP：CRC 通过、416 项（`dist/Shion` 414 个逐字节一致 + 两份 LICENSE 与仓库内容一致）、没有意外文件、内容里本机名字 0 命中。打包代码 `20c5fa7` 之后只改了三语 README 和本页。
+- README 改字后只跑了 `test_session_labels`（`25 passed`），没重跑全量。
+- 发布后核对：远端 `master` 与标签指向 `db8d8b7`；仓库 PUBLIC、默认分支 `master`；远端 587 个文件与本地逐个一致，没有 raw、build、dist、reference、`snacks.json`；发布正文与草稿完全一致。
+- 清空了 `build/pytest-tmp/`（删前扫描 12844 个目录、4819 个文件，reparse point 0 个、读不了的目录 0 个，扫描器先用带 junction 和拒绝读取目录的对照验过；目录本身保留）。
+- 没验的真机项：体检 / 周报提示被盖住、检查点停下（靠单元测试覆盖）；GitHub 页面上的英日两张周报图没人看过。
+- 下一步：本条发布记录只在本地，推不推等用户决定；本地分支 `feature/v34`、`v35`、`v351`、`v36` 删不删等用户决定。后续候选：`docs/spec.md` 的“右键 → **对话**”改成“互动”；S4 审查第 4、5 条；3.5.1 记录里的候选（除已修的芯片与气泡重叠）。
+
 ### 2026-12-03 3.6.0 · 已装到 Shion-dev，真机验收通过（未推送、未发布）
 
 - 替换器 `build/3.6.0/status.json` 为 `complete`、414 个文件，旧包保留为 `Shion-dev-before-3.6.0-20261202-215859-251987`。
