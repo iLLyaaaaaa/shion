@@ -349,7 +349,11 @@ def lift_image():
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QColor, QImage, QPainter, QRadialGradient
 
-    pet = gesture_image("lift", 1.0).copy()
+    from shion.app import SnapshotScene, apply_snapshot_lift
+
+    with SnapshotScene("idle", height=260, activity="quiet", seed=SEED, scale=SCALE) as scene:
+        apply_snapshot_lift(scene, "lift-struggle")  # 3.7：挣扎（举手、鼓嘴），走真实窗口路径
+        pet = scene.render().copy()
     pet.setDevicePixelRatio(1)  # 按像素拼接
     left, _, right, bottom = pil_image(pet).getchannel("A").getbbox()
     canvas = QImage(pet.width(), pet.height() + LIFT_GAP, QImage.Format_ARGB32_Premultiplied)

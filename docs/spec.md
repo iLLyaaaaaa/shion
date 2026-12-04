@@ -610,7 +610,7 @@ CC 看不到屏幕，所以设计上必须让大部分东西能**不靠人眼**�
 - **状态机是纯 Python**：`state.py` 不能 import Qt。时间通过参数传入（例如 `now: datetime`），不能在内部直接调用 `datetime.now()`，这样“2 小时后进入冷落”可以在测试里瞬间模拟。
 - 测试用 `pytest`，放在 `tests/` 下。运行方式：`.venv\Scripts\python -m pytest -q`，只看失败的输出。
 - **调试截图模式**：`python -m shion --snapshot out.png [--state happy] [--bubble "文字"]`，离屏渲染一帧存成 PNG 后退出。`--from-state idle --state happy --at 0.06` 可检查淡化中间帧；不传 `--from-state` 时直接显示目标状态。CC 需要检查画面时，生成截图再打开看，**只看截图，不要打开 assets 里的原始素材**。
-- 截图动作参数互斥：`--jump`（原地小跳，`--at 0～0.5`）、`--nod`、`--gesture pinch|pat|knock|tickle|lift`（让 V3 动画器按确定性输入走到手势的第 `--at` 秒，输入来自 `v3proto` 的 `*_scenario`）；`--side left|right` 指定鼓脸颊的一侧且不自动换边。可组合状态、三语气泡。已移除 `--mirror` / `--walk` / `--face`，以及 v3.0.0 起的 `--cheek` / `--tickle` / `--drag` / `--weight-shift` / `--desk-blink` / `--renderer`（传了会被 argparse 拒绝）。截图不创建 FPS 窗口，也不计实际绘制次数。
+- 截图动作参数互斥：`--jump`（原地小跳，`--at 0～0.5`）、`--nod`、`--gesture pinch|pat|knock|tickle|lift`（让 V3 动画器按确定性输入走到手势的第 `--at` 秒，输入来自 `v3proto` 的 `*_scenario`）；`--gesture lift-struggle|lift-limp|lift-tuck|lift-dizzy` 是拎起各阶段的固定静帧（走真实窗口路径，不看 `--at`）；`--side left|right` 指定鼓脸颊的一侧且不自动换边。可组合状态、三语气泡。已移除 `--mirror` / `--walk` / `--face`，以及 v3.0.0 起的 `--cheek` / `--tickle` / `--drag` / `--weight-shift` / `--desk-blink` / `--renderer`（传了会被 argparse 拒绝）。截图不创建 FPS 窗口，也不计实际绘制次数。
 - `--from-state idle --state happy --at 0.1` 检查表情交叉淡化的中间帧（V3 在 0 秒仍是旧表情的脸）；可配合 `--activity quiet` 隔离待机摇摆。
 - `--height 160|200|260|320` 和 `--activity quiet|normal|lively` 检查四档大小/活跃度。常规 `--at 1.125/3.375` 检查慢摇摆两端，`--state neglect1 --at 1.5` 检查呼吸峰值，`--state working --at 2` 检查工作呼吸。
 - 睡眠截图自动合成 Z：`--state sleep|bed --at 0/.9/1.8/2.2` 检查单枚/多枚、漂移与淡出，截图重建历史发射时刻但正式运行不补发。`--state working --nod --at 0/.2/.4` 检查点头，`--state neglect2 --at .875/2.625` 检查慢摇两端；`--nod` 与其他截图动作参数互斥。
@@ -1018,6 +1018,14 @@ V3 纸偶渲染器接入真实桌宠窗口。**v3.0.0 起 V3 是唯一外观**�
 ### 手势（只用 V3 命中：cheek/crown/face/head/belly/body）
 - **捏脸**：脸颊左右拉，`gesture("cheek_pull")` 只发一次、松手 `cheek_release`；10 秒内第 3 次起说 `cheek_pull_combo`。计数在 `shion/state.py` 状态机里，V2 窗口的捏脸同样适用（S7 验收确认保留）。
 - **拎起（唯一挪窗口的方式）**：脸颊上相对按下点向上 >12 逻辑像素且竖向 >1.2×横向 → 真实移动窗口，复用 PetWindow 拖动/慢放停留/快甩或放到任务栏下落/落地压扁；台词 `cheek_lift`；来回 ≥24px 三次/2 秒晃晕。在脸颊以外拖动超过点击容差时窗口不动，发 `drag_ignored`，控制器 LOW 优先级说 `v3_lift_hint`（冷却 60 秒）；首次以 V3 启动约 10 秒后提示一次，说出后写存档 `v3_lift_hint_shown`（旧存档默认 False）。
+- **拎起的动作（3.7）**：素材在 `assets/sprites/v3/lift/`（`rig.json` 的 `lift_variants`，不进 `parts`），参数集中在 `v3proto/lift.py` 的 `LiftParams`。
+  - 阶段：抓起 0.2 秒 surprised → 挣扎 2.5 秒（举手、双臂绕肩 5Hz ±8°、双腿交替踢 3Hz ±10°，angry）→ 放弃（垂手、腿随惯性晃，bored）。放弃后被大幅移动重新挣扎 1.5 秒。晃晕后 dizzy、垂手。
+  - 钟摆：身体挂在脸颊上，水平速度变化驱动阻尼摆（1.2Hz、ζ 0.15、tanh 软限 ±15°），腿、垂手、头发晚半拍。快速上提缩腿，至少保持 0.4 秒。拎起时呆毛往后最多 4°，否则碰到头部画布顶边。
+  - 阈值按固定逻辑像素，各档身高一样，与 DPR 无关；`LiftParams.for_window(s)` 换成 rig 像素（s = 逻辑像素 / rig 像素）。初值：大幅移动 600px/s 或 0.25 秒 90px，缩腿向上 350px/s，速度上限 3000px/s，摆动冲量 0.16°/s 每 px/s，匀速拖后 0.004° 每 px/s。窗口每帧用自己的位移喂一次，不按鼠标事件喂。
+  - 落地由真实窗口决定：下落中举手 + surprised；慢放原地即落地。落地后 angry 鼓嘴 1.2 秒再淡回，压扁仍是 PetWindow 的。下落距离 ≥300 逻辑像素算摔得远，改 dizzy + 金星 2 秒（只是画面，不进 dizzy 状态、不说台词）。接住下落按 0 算。
+  - 拎起期间底表情锁定，不随 drag 状态的 surprised 变（3.7 前切到 drag 会让动画器取消拎起）；松手后换状态只改淡回的目标表情。
+  - 倾斜时画布四边加留边；260 / 320 满摆时脚尖超出窗口底边多少，画面就上移多少。
+  - 素材第一次拎起时才在一次性后台线程读，读好前按原零件画；读失败沿用原零件。原图读完就放。环境变量 `SHION_V3_LIFT_MOTION=0` 回到 3.6 的动作。
 - **摸头**：crown 区域来回摸，每 40px 发 `patted`（好感/统计照旧）。
 - **敲头**：crown 单击，只播 V3 敲头动画，发 `knocked(bool)`（1.5 秒内第 3 下为抗议），**不算戳**、无好感/统计；台词 `head_knock` / `head_knock_stop`（LOW，4 秒类别冷却）。
 - **挠痒**：肚子上来回揉，`gesture("tickle")` 开始并每 4 秒重复，停手 1 秒 `tickle_end`；肚子单击是普通戳（与 V2 不同，已告知用户）。
@@ -1025,7 +1033,7 @@ V3 纸偶渲染器接入真实桌宠窗口。**v3.0.0 起 V3 是唯一外观**�
 
 ### 状态表现
 - 表情：idle/working→neutral，neglect1→bored，slump→tired，happy/done/cheer→happy，proud→smug，stop→angry，dizzy→dizzy，neglect2→teary，yawn→yawn，collapse/sleep/bed/desk→sleep，drag→surprised。bored/tired/yawn 由 `tools/v3_s0_faces.py` 用 S0 部件拼成。
-- 姿态（只用 Pose 已有字段；collapse / bed / desk 不走这里，见“姿势变体”）：working 头略低、每 4～6 秒轻点头，并抱着笔记本电脑（`Settings.arms='hold'`：`arms_hold` 整块代替两条手臂；手臂不动，捏脸挣扎/挠痒躲闪/拎起抬手都被忽略，身体、头、脸颊照常反应）；neglect1/2 低头；slump/collapse 下压低头；desk 低头；yawn 每 6～8 秒上抻；dizzy 头部画圈；stop 双臂略外抬（占位）。静态姿态 0.35 秒缓动，换状态不跳，互动期间整体淡出。V3 下关掉 V2 整图点头（`Animator.whole_nod`）。
+- 姿态（只用 Pose 已有字段；collapse / bed / desk 不走这里，见“姿势变体”）：working 头略低、每 4～6 秒轻点头，并抱着笔记本电脑（`Settings.arms='hold'`：`arms_hold` 整块代替两条手臂；手臂不动，捏脸挣扎/挠痒躲闪都被忽略，身体、头、脸颊照常反应；拎起时状态是 drag、不抱电脑，松手回到 working 后收尾期间拎起素材（手、腿、衣身）整套跳过）；neglect1/2 低头；slump/collapse 下压低头；desk 低头；yawn 每 6～8 秒上抻；dizzy 头部画圈；stop 双臂略外抬（占位）。静态姿态 0.35 秒缓动，换状态不跳，互动期间整体淡出。V3 下关掉 V2 整图点头（`Animator.whole_nod`）。
 - 抱电脑（S8）：`tools/v3_hold.py` 把 `assets/sprites/raw/v3/s6/working-hold.png` 按身体和腿拟合仿射对位，切出双臂加电脑整块为 `rig.json` 的 `arms_hold`（层级同手臂层，父级 body）。命中测试里它算 body：可戳、不触发挠痒；肚子挠痒只对电脑以外露出的肚子生效。
 - 需新画素材清单与优先级见 `docs/v3-integration-plan.md`“需新画清单”。
 

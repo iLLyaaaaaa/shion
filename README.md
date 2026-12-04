@@ -92,7 +92,7 @@ She doesn't read your code, doesn't go online, and doesn't chat with the AI on y
 
 ### Everyday interaction
 - Headpats (with hearts), head knocks (little stars; knock repeatedly and she protests), pokes, tummy tickles
-- **Cheek pinch**: pinch a cheek and pull sideways; she puffs it out and bounces back on release, and gets sulky if you pinch repeatedly. **Pinch her cheek and pull up to pick her up and move her** (dragging her body does nothing): she stays where you drop her, a hard fling or dropping her on the taskbar makes her fall, and shaking her makes her dizzy. A hint appears once, about 10 seconds after first launch
+- **Cheek pinch**: pinch a cheek and pull sideways; she puffs it out and bounces back on release, and gets sulky if you pinch repeatedly. **Pinch her cheek and pull up to pick her up and move her** (dragging her body does nothing): she stays where you drop her, she struggles at first and then goes limp, swings as you move her, a hard fling or dropping her on the taskbar makes her fall, and shaking her or dropping her from high up makes her dizzy. A hint appears once, about 10 seconds after first launch
 - Her cheek puffs out toward the side away from the screen edge she is near: put her down on the other half of the screen and she blinks and switches sides
 - While Claude works she holds a laptop and nods now and then
 - Open **Interact** and pick a preset conversation (no AI model involved)
@@ -198,7 +198,7 @@ The ChatGPT integration is installed separately: right-click → **AI connection
 | Hold left button and move over her head | Headpat |
 | Click her head | Head knock (stars; knock repeatedly and she protests) |
 | Pinch a cheek and pull sideways | Pinch her cheek; she puffs it out and bounces back on release |
-| Pinch a cheek and pull up | Pick her up; she stays where you drop her. A hard fling or the taskbar makes her fall, shaking makes her dizzy. **This is the only way to move her; dragging her body does nothing** (a hint appears once, about 10 seconds after first launch) |
+| Pinch a cheek and pull up | Pick her up; she stays where you drop her. She struggles, then goes limp. A hard fling or the taskbar makes her fall; shaking or a long fall makes her dizzy. **This is the only way to move her; dragging her body does nothing** (a hint appears once, about 10 seconds after first launch) |
 | Rub her tummy back and forth | Tickle (a single click on the tummy is just a poke) |
 | Double click | Status (time together, affection level, connection, quota) |
 | Right click | Menu: Interact, Work remote, Pet (Expression, Actions, Size…), AI connections, Settings (Language, Start with Windows)… |
