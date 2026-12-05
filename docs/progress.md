@@ -4,6 +4,19 @@
 
 ## 当前状态总览
 
+### 2026-12-05 3.7.0 发布
+
+- 推送前检查（范围 `HEAD --not --remotes=origin`，15 个提交：v37 的 14 个，加上之前只在本地的 `24d3801`，它是 `feature/v37` 的起点，推 master 必然带上）：
+  - 身份：作者、提交者全是 noreply，提交说明里的邮箱只有 `noreply@anthropic.com`；
+  - 文件：42 个，没有中途删除的；二进制只有 `assets/sprites/v3/lift/` 10 张和 `docs/images/lift.png`；最大的 blob 是 `docs/progress.md`（约 372 KB）；没有垃圾文件和版权类扩展名；已跟踪却被忽略的 0 个；
+  - 敏感信息：没装 gitleaks，用临时脚本扫新增行（2574 行，密钥 / token / 私钥 / 密码赋值 / Cookie / 邮箱 / 手机号 / 证件号 / 个人目录 / 本机用户名），对照样例 11 类全部命中；正式扫描 85 条全是 `tests/data/v37_lift_off.json` 里浮点数的小数部分（误报）；`check_private --ref HEAD` 干净；
+  - ZIP 复核：SHA-256 和发布说明一致，CRC 通过，426 项；打包提交 `12fcdaf` 之后只改过 `docs/progress.md`。
+- `feature/v37` 快进合并到 `master`（`feed1e0`），附注标签 `v3.7.0`（作者 noreply）。只推了 `master` 和 `v3.7.0`，没推 `backup`。远端 `master` 和标签都指向 `feed1e0`。
+- Release「Shion 3.7.0」：正文就是 `build/release-notes-3.7.0.md`（逐字一致），附 `Shion-3.7.0-win64.zip`，latest，非草稿、非预发布。
+- 发布后核对：重新下载的 zip 76,452,600 字节，SHA-256 `d553ef5f…2f56` 和本地、GitHub 摘要都一致；远端 603 个文件和本地逐个一致（blob 哈希）；仓库 PUBLIC，默认分支 `master`。
+- 清空了 `build/pytest-tmp/`：删前扫描 6708 个目录、2226 个文件，reparse point 0 个，读不了的目录 0 个；git 测试仓库的只读对象要先去掉只读属性；目录本身保留。
+- 下一步：本条发布记录只在本地，推不推等用户决定；本地分支 `feature/v37` 删不删等用户决定。后续候选见 S3 记录（拎起纹理内存）。
+
 ### 2026-12-05 3.7.0 S3：收尾、打包（真机验收通过，未推送）
 
 - 1～4 步（提交 `c791e76`）：版本 3.7.0；`docs/spec.md` 加“拎起的动作（3.7）”，改了抱电脑那句和截图参数；三语 README 的拎起说明；`docs/images/lift.png` 改用 `apply_snapshot_lift("lift-struggle")` 出图（只换这一张）。之后用户用源码版拎过，手感没问题，参数没改。
