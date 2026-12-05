@@ -462,7 +462,8 @@ def test_typing_changes_the_picture(env):
     for _ in range(100):
         env.advance(0.03)
         keys.setdefault(env.win._v3_settings.typing_up, env.win._v3_key)
-    assert keys[True] is not None and keys[True][-1] is True and keys[False][-1] is False
+    # draw_key 末尾：typing_up、arm_art、leg_art、摆角（3.7 加了后三项）
+    assert keys[True] is not None and keys[True][-4] is True and keys[False][-4] is False
 
 
 def test_read_detail_shows_a_prop_and_hiding_the_pet_hides_it(env):

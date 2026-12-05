@@ -1241,9 +1241,10 @@ class V3PetWindow(PetWindow):
     def _v3_start_lift(self) -> None:
         a = self._v3_animator
         self._v3_scene_cut()      # 姿势变体：立刻切回站姿（不淡化），窗口恢复站姿宽度
-        if not a.lift.active and self._v3_base_expression is not None:
-            self._v3_settings.expression = self._v3_base_expression  # 工作小动作的派生表情不当底表情
-        self._v3_settings.lift_params = LiftParams().for_window(self._v3_scale)
+        if self._v3_settings.lift_motion:
+            if not a.lift.active and self._v3_base_expression is not None:
+                self._v3_settings.expression = self._v3_base_expression  # 工作小动作的派生表情不当底表情
+            self._v3_settings.lift_params = LiftParams().for_window(self._v3_scale)
         self._v3_fall_from = None
         a.advance(0)
         point = self._v3_press_point
@@ -1277,8 +1278,8 @@ class V3PetWindow(PetWindow):
         """拎起演着时底表情不跟着 drag 状态变（换表情会让动画器取消拎起）；
         松手后换到新状态时只换淡回去的目标。"""
         lift = self._v3_animator.lift
-        if not (lift.active and lift.owns_face):
-            return expression
+        if not (self._v3_settings.lift_motion and lift.active and lift.owns_face):
+            return expression  # 关掉新动作：和 3.6 一样，drag 状态照旧换表情
         if lift.held or self.sprite_name == "drag" or shown == "drag":
             return lift.base
         if expression != lift.base:
@@ -1297,10 +1298,12 @@ class V3PetWindow(PetWindow):
                 s = self._v3_scale
                 a.feed_lift((disp.x() / s, disp.y() / s), float(disp.x()), a.clock + dt)
         elif lift.play.landed_at is None:
-            if self._falling:
-                a.fall_lift()
+            if self._falling or self._press_global is not None:
+                a.fall_lift()  # 下落中被按住、还没拖：仍算在空中，不提前“落地”
+                if not self._falling:
+                    self._v3_fall_from = None  # 被接住：之前掉的不算；松手再掉由 start_fall 重新记
             elif not self._dragging:
-                start = None if self._caught_fall else self._v3_fall_from
+                start = self._v3_fall_from
                 a.land_lift(0.0 if start is None else max(0.0, float(self.y() - start)))
 
     def start_fall(self) -> None:
@@ -1309,8 +1312,10 @@ class V3PetWindow(PetWindow):
         super().start_fall()
 
     def _v3_lift_rise(self, pose) -> float:
-        """倾斜时脚尖会低过窗口底边（260 / 320 高满摆时 1～2 像素）：超出多少就把画面往上挪多少（逻辑像素）。"""
-        if not pose.root_roll:
+        """倾斜时脚尖会低过窗口底边（260 / 320 高满摆时 1～2 像素）：超出多少就把画面往上挪多少（逻辑像素）。
+
+        只按 leg_swing 算：新素材读好前那几帧，旧零件按 leg_degrees 摆，脚尖可能多露 1～2 像素（已知，影响很小）。"""
+        if not (pose.root_roll and self._v3_settings.lift_motion):
             return 0.0
         rig = self._v3_rig
         feet = getattr(rig, "v3_feet", None)
@@ -1334,7 +1339,7 @@ class V3PetWindow(PetWindow):
         return np.array([[x + part["x"] for x in columns], [y + part["y"] for y in ys], [1.0] * len(columns)])
 
     def _v3_padding(self, pose) -> tuple:
-        if not pose.root_roll:
+        if not (pose.root_roll and self._v3_settings.lift_motion):  # 关掉新动作：画布和 3.6 一样
             return (0.0, 0.0, 0.0, 0.0)
         scale = self.v3_texture_scale
         return tuple(math.ceil(v * scale) / scale for v in LIFT_PADDING)  # 凑整设备像素，不多模糊一次

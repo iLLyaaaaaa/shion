@@ -133,7 +133,24 @@ def run_checks() -> dict:
     finally:
         right.close()
 
-    # 6. 拎起新素材：第一次拎起前不读；两侧各走四个阶段，变体都在包里且真的用上
+    # 5. 打字抬手帧和四个道具气泡：素材在包里能读出来、画得出来
+    from shion.work_motion import PROP_OF_KIND
+    for name in ("typing-up", *(f"prop-{prop}" for prop in PROP_OF_KIND.values())):
+        working = app.SnapshotScene("working", 200, side="left")
+        try:
+            app.apply_snapshot_work_motion(working, name)
+            require(_array(working.render()).size > 0, f"work-{name}-render")
+            if name == "typing-up":
+                require(working.win._v3_renderer.typing_up_texture is not None, "work-typing-frame")
+            else:
+                bubble = working.win._work_dots
+                require(bubble is not None and bubble.prop == name[5:] and not bubble.pixmap(bubble.prop).isNull(),
+                        f"work-{name}-image")
+        finally:
+            working.close()
+
+    # 6. 拎起新素材：第一次拎起前不读；两侧各走四个阶段，变体都在包里且真的用上。
+    #    放在最后：“拎起前没读”要求前面的步骤都没拎过；set(lift_textures) 能当场相等靠上面设的 InlineExecutor。
     require(not any("/v3/lift/" in name for name in opened), "lift-art-not-read-before-lift")
     arts = {"lift-struggle": ("arm_art", "up"), "lift-limp": ("arm_art", "limp"),
             "lift-tuck": ("leg_art", "tucked"), "lift-dizzy": ("arm_art", "limp")}
@@ -150,22 +167,6 @@ def run_checks() -> dict:
                 lifted.close()
     require({f"assets/sprites/v3/{p['file']}" for p in parts.values()}
             <= {name.removeprefix("_internal/") for name in opened}, "lift-art-all-read")
-
-    # 5. 打字抬手帧和四个道具气泡：素材在包里能读出来、画得出来
-    from shion.work_motion import PROP_OF_KIND
-    for name in ("typing-up", *(f"prop-{prop}" for prop in PROP_OF_KIND.values())):
-        working = app.SnapshotScene("working", 200, side="left")
-        try:
-            app.apply_snapshot_work_motion(working, name)
-            require(_array(working.render()).size > 0, f"work-{name}-render")
-            if name == "typing-up":
-                require(working.win._v3_renderer.typing_up_texture is not None, "work-typing-frame")
-            else:
-                bubble = working.win._work_dots
-                require(bubble is not None and bubble.prop == name[5:] and not bubble.pixmap(bubble.prop).isNull(),
-                        f"work-{name}-image")
-        finally:
-            working.close()
 
     report["opened_assets"] = sorted(opened)
     report["opened_count"] = len(opened)

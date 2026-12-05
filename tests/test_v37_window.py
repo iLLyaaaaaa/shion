@@ -11,7 +11,7 @@ from shion.v3_layers import render_affine
 from shion.v3_prewarm import InlineExecutor
 from tests.test_controller import env  # noqa: F401  (fixture)
 from tests.test_v3_display import make, qapp  # noqa: F401
-from tests.test_v3_gestures import _clipped, find, gmove, grelease, press
+from tests.test_v3_gestures import _clipped, find, gmove, grelease, press, release
 from v3proto.animation import Pose, Settings
 from v3proto.lift import (FADE_TIME, RETURN_TIME, WINDOW_BIG_DISTANCE, WINDOW_BIG_SPEED, WINDOW_FAR_DISTANCE,
                           WINDOW_TUCK_SPEED, WINDOW_VELOCITY_CAP, LiftParams)
@@ -101,11 +101,18 @@ def test_the_controller_switching_to_drag_does_not_cancel_the_lift(env, new):  #
     press(w, start)
     gmove(w, g0, 0, -30)
     assert w.sprite_name == "drag" and w.lifting
+    if not new:  # 关掉新动作：和 3.6 一样，drag 状态换表情就把拎起取消了
+        for _ in range(3):
+            env.advance(DT)
+            gmove(w, g0, 0, -30)
+        assert not w._v3_animator.lift.active
+        grelease(w, g0, 0, -30)
+        return
     for i in range(60):
         env.advance(DT)
         gmove(w, g0, 0, -30)
         assert w._v3_animator.lift.held, i
-    assert w._v3_animator.pose.reaction_face == ("angry" if new else "teary")
+    assert w._v3_animator.pose.reaction_face == "angry"
     grelease(w, g0, 0, -30)
     for _ in range(12):
         env.advance(DT)
@@ -278,16 +285,35 @@ def test_landing_uses_the_window_squash_only(qapp):  # noqa: F811
     h.w.close()
 
 
-def test_catching_the_fall_counts_as_no_distance(qapp):  # noqa: F811
+def test_pressing_a_falling_pet_does_not_land_her_in_mid_air(qapp):  # noqa: F811
     h = Held(qapp, at=(600, 40))
+    w = h.w
     h.run(.6)
     h.fling()
     h.run(.45)
-    assert h.w.is_falling and h.lift.play.airborne
-    press(h.w, find(h.w, "body"))
-    h.step()
-    assert not h.w.is_falling and h.lift.play.landed_at is not None and h.lift.play.drop == 0
-    h.w.close()
+    assert w.is_falling and h.lift.play.airborne
+    body = find(w, "body")
+    press(w, body)
+    h.run(.5)
+    assert not w.is_falling and h.lift.play.landed_at is None and h.lift.play.airborne
+    caught_at = w.y()
+    release(w, body)
+    for _ in range(200):
+        h.step()
+        if not w.is_falling:
+            break
+        assert h.lift.play.landed_at is None
+    assert h.lift.play.landed_at is not None and h.lift.play.drop == pytest.approx(w.y() - caught_at, abs=1)
+    w.close()
+
+
+def test_switched_off_the_canvas_and_hit_test_are_the_same_as_3_6(qapp):  # noqa: F811
+    w, _ = make(qapp, 260)
+    tilted = replace(w._v3_animator.pose, root_roll=10.0)
+    assert w._v3_padding(tilted) != (0.0, 0.0, 0.0, 0.0)
+    w._v3_settings.lift_motion = False      # 关掉新动作：倾斜也不加留白、不上移（3.6 的画布和命中）
+    assert w._v3_padding(tilted) == (0.0, 0.0, 0.0, 0.0) and w._v3_lift_rise(tilted) == 0.0
+    w.close()
 
 
 def test_losing_focus_while_lifted_still_ends(qapp):  # noqa: F811

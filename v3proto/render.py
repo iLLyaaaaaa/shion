@@ -167,10 +167,11 @@ class Rig:
     def lift_image(self, name):
         """拎起变体（rig.json lift_variants）：第一次用到才读，两侧 rig 共用一份。"""
         path = self.path.parent / self.data["lift_variants"]["parts"][name]["file"]
-        if path not in _LIFT_ART:
-            with Image.open(path) as image:
-                _LIFT_ART[path] = image.convert("RGBA")
-        return _LIFT_ART[path]
+        image = _LIFT_ART.get(path)  # 只取一次：另一个线程的 load_lift_art 可能随时把它 pop 掉
+        if image is None:
+            with Image.open(path) as source:
+                image = _LIFT_ART[path] = source.convert("RGBA")
+        return image
 
     def rest(self, expression, underlays_only=False, original=False, arms="default", typing_up=False):
         canvas = Image.new("RGBA", self.size)
